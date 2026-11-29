@@ -10,7 +10,7 @@ import { WebSocketServer } from "ws";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { World, TICK, DT, C, DMG, DEG, clamp, newPlayer, move, block, weapon, eye, eyePos, height, hitBox, GAIT, standinParts, gltfGeometries, MAG, RESERVE, WEAPONS, WIDS, equip, damageFor, penetrate, armour, held, draw, NADES, NADE, throwFrom, nadeStep, viewDir, U, OFF, bombSites, spawnPoints } from "../sim.js";
+import { silOn, World, TICK, DT, C, DMG, DEG, clamp, newPlayer, move, block, weapon, eye, eyePos, height, hitBox, GAIT, standinParts, rangeParts, gltfGeometries, MAG, RESERVE, WEAPONS, WIDS, equip, damageFor, penetrate, armour, held, draw, NADES, NADE, throwFrom, nadeStep, viewDir, U, OFF, bombSites, spawnPoints } from "../sim.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = +(process.env.PORT || 8945), MAP_ID = (process.env.MAP || "standin").replace(/[^a-z0-9_-]/gi, "");
@@ -23,10 +23,10 @@ let diagN = 0; setInterval(() => { diagN = 0; }, 3600e3);   // /diag lines per h
 /* the daily rotation lives in maps/rotation.json (tools/add-map.sh appends to it); the stand-in courtyard always loads.
    ROTATION=standin (test only) pins the public room to it, as nettest's duel needs */
 const ROTATION = process.env.ROTATION ? process.env.ROTATION.split(",").filter(x => /^[a-z0-9-]+$/.test(x)) : (() => { try { const r = JSON.parse(fs.readFileSync(new URL("../maps/rotation.json", import.meta.url))).rotation; if (Array.isArray(r) && r.length) return r.filter(x => /^[a-z0-9-]+$/.test(x)); } catch (e) {} return ["market", "yard"]; })();
-const MAPLIST = ["standin", ...ROTATION], WORLDS = {}, MAPS = {};
+const MAPLIST = ["standin", "range", ...ROTATION], WORLDS = {}, MAPS = {};
 for (const id of MAPLIST) {
   const M = JSON.parse(fs.readFileSync(path.join(ROOT, "maps", id + ".json"), "utf8")); let geoms;
-  if (M.kind === "procedural") geoms = Object.values(standinParts()).flat();
+  if (M.kind === "procedural") geoms = Object.values((M.parts === "range" ? rangeParts : standinParts)()).flat();
   else { const buf = fs.readFileSync(path.join(ROOT, "maps", M.collision));
     await MeshoptDecoder.ready; const gl = await new Promise((res, rej) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), "", res, rej));
     geoms = gltfGeometries(gl.scene, M); }
@@ -56,6 +56,8 @@ MODES.wing = { ...MODES.comp, name: "Wingman", roundTime: ENV("ROUND_TIME") ?? 9
    pistol round), armour, a grenade, kits for Atlas. First to 8, sides swap at halftime */
 MODES.rt = { ...MODES.comp, name: "Retakes", roundTime: ENV("ROUND_TIME") ?? 60, toWin: ENV("TO_WIN") ?? 8, maxRounds: 14, half: ENV("HALF") ?? 7 };
 MODES.dc = { name: "Daily challenge", time: 600, kills: ENV("DC_KILLS") ?? 8, penalty: 10 };
+/* the shooting range (2026-11-29): one player, targets that never shoot, every gun free, endless ammunition */
+MODES.range = { name: "Range", time: 86400 };
 const DC_EPOCH = Date.UTC(2026, 10, 16), dcDay = () => Math.floor((Date.now() - DC_EPOCH) / 86400000) + 1;
 const LADDER = ["ak", "m4", "aug", "famas", "p90", "mp7", "mac10", "xm1014", "awp", "ssg08", "deagle", "p250", "glock", "knife"].filter(w => !OFF.has(w));
 /* bot difficulty (2026-11-14), as CS offers it: how fast a bot reacts, how far its aim strays (x), how often it goes for the
@@ -64,10 +66,10 @@ const FINISHES = ["factory", "desert", "arctic", "night", "forest", "crimson", "
 const DIFF = { easy: { react: [.75, .45], err: 2.8, head: .05, fov: 60, nade: .35 }, normal: { react: [.35, .3], err: 1, head: .2, fov: 80, nade: 1 },
                hard: { react: [.22, .15], err: .62, head: .33, fov: 90, nade: 1.3 }, expert: { react: [.14, .08], err: .4, head: .48, fov: 100, nade: 1.6 } };
 const FREEZES = [0, 3, 5, 8, 10, 15];   // the freeze times a room's creator can pick, seconds
-function createRoom(code, title, mode = "dm", botCfg = null, FF = false, mapId = "standin", diff = "normal", freeze = null) {   // FF: friendly fire
+function createRoom(code, title, mode = "dm", botCfg = null, FF = false, mapId = "standin", diff = "normal", freeze = null, opts = {}) {   // FF: friendly fire
   const BD = DIFF[diff] || DIFF.normal;
   const MAP_ID = WORLDS[mapId] ? mapId : "standin", W = WORLDS[MAP_ID], SLOT = code === "DAILY" ? slotNow() : null;   // SLOT: this turn of the rotation, for the board   // botCfg: [CT, T] fixed counts, or null to fill empty slots to PER_TEAM
-  const MODE = MODES[mode] ? mode : "dm", G = { ph: "live", until: 0, round: 0, sc: [0, 0], msg: "", winner: -1, tSite: 0, buyUntil: 0, rk: [], clutch: [null, null], hl: null }, DC = MODE === "dc", DMLIKE = MODE === "dm" || MODE === "gg" || DC, ROUNDS = !DMLIKE, COMP = MODE === "comp" || MODE === "wing" || MODE === "rt", WING = MODE === "wing", RT = MODE === "rt", GG = MODE === "gg", CM = COMP ? MODES[MODE] : MODES.comp;
+  const MODE = MODES[mode] ? mode : "dm", G = { ph: "live", until: 0, round: 0, sc: [0, 0], msg: "", winner: -1, tSite: 0, buyUntil: 0, rk: [], clutch: [null, null], hl: null }, DC = MODE === "dc", RANGE = MODE === "range", DMLIKE = MODE === "dm" || MODE === "gg" || DC || RANGE, ROUNDS = !DMLIKE, COMP = MODE === "comp" || MODE === "wing" || MODE === "rt", WING = MODE === "wing", RT = MODE === "rt", GG = MODE === "gg", CM = COMP ? MODES[MODE] : MODES.comp;
 /* ── entities: humans and bots share the same state and hit boxes ────────────── */
 const ents = new Map(); let nextId = 1, tick = 0, time = 0;
 const hist = [];                                  // per tick: { time, states: Map(id -> {x,y,z,duck,alive}) }, last second
@@ -181,19 +183,56 @@ function ggLevel(by, v, wid) {
 }
 function spawnAt(e) {
   if (process.env.GHOST === "1" && !e.bot) { e.s.alive = false; return; }   /* test only: humans watch, bots play (balance tests) */
-  const n = pickSpawn(e);
+  const n = RANGE ? { p: e.bot ? new THREE.Vector3(e.home.x, 0, e.home.z) : RANGE_AT.clone(), i: W.spawn[0][0] ?? 0 } : pickSpawn(e);
   const s = e.s; s.pos.copy(n.p); s.vel.set(0, 0, 0); s.hp = 100; s.alive = true; s.duck = 0; s.punchX = s.punchY = 0; s.deployUntil = 0;
   s.armor = 0; s.helmet = false; s.cock = 0; s.trig = false;
   equip(s, e.team ? "glock" : "usp"); equip(s, e.team ? "ak" : "m4"); s.last = s.sec;   // CS's spawn: team pistol and rifle, Q swaps them
   for (const n of NADES) s.nades[n] = n === "decoy" ? 0 : 1; s.zeus = false;                // and a full set of grenades (no decoy)
   s.yaw = spawnYaw(s.pos, W.nodes[W.spawn[1 - e.team][0] ?? 0].p); s.pitch = 0;
+  if (RANGE) rangeKit(e);
   e.respawnAt = 0; e.spawned = time; e.protect = time + PROTECT; e.dmgBy = new Map(); e.blindUntil = 0; e.spawnP = s.pos.clone(); e.spawnN = (e.spawnN || 0) + 1;   // the client turns to the spawn facing once per new spawnN
   if (e.bot) { e.mode = null; e.coverCd = 0; e.phase = null; e.phaseEnd = 0; e.burstLeft = 0; e.pauseUntil = 0; e.stuckT = 0; e.heard = null; e.heardGo = false; e.ao0 = null; e.wob = null; e.lastKnown = null; e.path = W.astar(n.i, W.spawn[1 - e.team][(Math.random() * W.spawn[1 - e.team].length) | 0] ?? n.i); e.pi = 0; e.seen = 0; e.target = null; }
   if (GG) ggKit(e);
   events.push({ k: "spawn", id: e.id });
 }
+/* the range (2026-11-29): the player on the line at the near end facing the lanes, the targets at their marks facing the
+   player (7 of them: 5, 10, 10, 25 and 50 m down the middle lane, two strafing on the left at 15 and 30 m); they hold the
+   player's gun (to see it in other hands), wear armour and a helmet unless switched off, never shoot, and are back a
+   second after they fall. RG: the player's switches, sent from the range panel */
+const RANGE_AT = new THREE.Vector3(0, 0, 1.5), RANGE_SPOTS = [[0, -5, 0, "5 m"], [-1.6, -10, 0, "10 m"], [1.6, -10, 0, "10 m"], [0, -25, 0, "25 m"], [0, -50, 0, "50 m"], [-9, -15, 3, "15 m moving"], [-9, -30, 4, "30 m moving"]];
+const RG = { armor: true, strafe: true, inf: true, drill: false, gun: WEAPONS[opts.gun] && WEAPONS[opts.gun].slot === "p" ? opts.gun : WEAPONS[opts.gun] && WEAPONS[opts.gun].slot === "s" ? opts.gun : "ak" };
+function rangeKit(e) {
+  const s = e.s;
+  if (e.bot) { const h = human(); equip(s, h && WEAPONS[h.s.prim] ? h.s.prim : WEAPONS[RG.gun].slot === "p" ? RG.gun : "ak"); s.armor = RG.armor ? 100 : 0; s.helmet = RG.armor; s.yaw = Math.PI; for (const k of NADES) s.nades[k] = 0; }
+  else { if (WEAPONS[RG.gun].slot === "s") equip(s, RG.gun); else equip(s, RG.gun); s.yaw = 0; for (const k of NADES) s.nades[k] = 1; s.zeus = true; }
+}
+const human = () => { for (const x of ents.values()) if (!x.bot) return x; return null; };
+function rangeRefill(e) { const s = e.s, W0 = WEAPONS[s.w]; if (W0 && W0.res != null && W0.mag) s.res = Math.max(s.res, W0.res);
+  if (s.prim && WEAPONS[s.prim]) s.pa[1] = Math.max(s.pa[1], WEAPONS[s.prim].res); if (s.sec && WEAPONS[s.sec]) s.sa[1] = Math.max(s.sa[1], WEAPONS[s.sec].res);
+  for (const k of NADES) if (s.w !== k) s.nades[k] = Math.max(s.nades[k], 1); }
+function dummyTick(b) {   // stand at the mark facing the line, or strafe across it; never fire
+  const s = b.s, h = b.pop || b.home; let side = 0;
+  if (h[2] && RG.strafe && !b.pop) { b.dir = b.dir || 1; if (s.pos.x > h[0] + h[2]) b.dir = -1; else if (s.pos.x < h[0] - h[2]) b.dir = 1; side = -b.dir; }
+  else if (Math.hypot(s.pos.x - h[0], s.pos.z - h[1]) > .3) { const dx = h[0] - s.pos.x; side = Math.abs(dx) > .2 ? -Math.sign(dx) : 0; }
+  botRun(b, { f: 0, s: side, jump: false, duck: false, walk: false, fire: false, reload: false, yaw: Math.PI, pitch: 0, seq: 0, slot: null, zoom: false, use: false });
+}
+/* the reaction drill (the range panel): every target out of sight, then one at a time pops up somewhere in the middle
+   lane for 1.6 s (or until it falls), the next after 0.6-1.6 s; the page times each from its "pop" to your first hit */
+const DR = { on: false, cur: null, until: 0, next: 0 };
+function hideDummy(b) { b.s.alive = false; b.respawnAt = 0; b.pop = null; b.s.pos.set(b.home[0], -50, b.home[1]); }
+function rangeDrill() {
+  const bots = [...ents.values()].filter(x => x.bot);
+  if (!RG.drill) { if (DR.on) { DR.on = false; DR.cur = null; for (const b of bots) { b.pop = null; if (!b.s.alive) spawnAt(b); } } return; }
+  if (!DR.on) { DR.on = true; DR.cur = null; DR.next = time + 1; for (const b of bots) hideDummy(b); }
+  if (DR.cur && (!DR.cur.s.alive || time >= DR.until)) { if (DR.cur.s.alive) { hideDummy(DR.cur); events.push({ k: "hide", id: DR.cur.id }); } else DR.cur.pop = null; DR.cur = null; DR.next = time + .6 + Math.random(); }
+  if (!DR.cur && time >= DR.next && bots.length) {
+    const b = bots[Math.floor(Math.random() * bots.length)], x = -3 + Math.random() * 6, z = -6 - Math.random() * 24;
+    b.pop = [x, z, 0]; spawnAt(b); b.s.pos.set(x, 0, z); b.respawnAt = 0; DR.cur = b; DR.until = time + 1.6; events.push({ k: "pop", id: b.id }); }
+}
 function addEntity(name, team, bot, ws) {
+  if (RANGE && bot) { const k = [...ents.values()].filter(x => x.bot).length, h = RANGE_SPOTS[k % RANGE_SPOTS.length]; name = "Target " + h[3]; }
   const e = { id: nextId++, name, team, bot, ws, s: newPlayer(), q: [], ack: 0, clock: 0, kills: 0, deaths: 0, assists: 0, dealt: 0, dmgBy: new Map(), money: MODES.comp.startMoney, kit: false, ping: 0, think: 0, burst: 0, nextShot: 0, reactAt: 0 };
+  if (RANGE && bot) { const k = [...ents.values()].filter(x => x.bot).length; e.home = RANGE_SPOTS[k % RANGE_SPOTS.length]; e.home.x = e.home[0]; e.home.z = e.home[1]; }
   ents.set(e.id, e); spawnAt(e); if (COMP) compKit(e, null);
   if (ROUNDS && G.round > 0 && G.ph !== "freeze") { e.s.alive = false; e.respawnAt = 0; }   // waits for the next round
   return e;
@@ -244,7 +283,8 @@ function resolveShot(e, dir, viewTime, melee = false, fl = {}, wid = null) {
   if (!e.bot && !melee) { statOf(e.name).sh++; statsDirty = true; }
   const Wp = WEAPONS[wid || e.s.w] || WEAPONS.ak, far = melee ? Wp.range : Wp.reach || 300;
   const o = eyePos(e.s), wh = W.first(o, dir, far), wd = wh ? wh.distance : far;
-  if (!melee) botHear(o, e, Wp.quiet ? 15 : 40);   // bots hear the shot (audit 2026-11-23)
+  const sil = !melee && !!fl.sil;   // the shot was silenced (weapons.js silencer): quieter, its own falloff, no tracer for anyone
+  if (!melee) botHear(o, e, sil ? 15 : 40);   // bots hear the shot (audit 2026-11-23)
   // a wallbang (2026-11-14): a wall no thicker than the gun's pen lets the bullet through, weaker. Its exit is found
   // by casting back from pen past the entry; one wall at most, and the next surface beyond it stops the bullet
   const pn = !melee && wh ? penetrate(W, o, dir, wd, Wp.pen, far) : null, lo = pn ? pn.lo : 0, hiD = pn ? pn.hi : wd, pm = pn ? pn.pm : 1;
@@ -259,8 +299,8 @@ function resolveShot(e, dir, viewTime, melee = false, fl = {}, wid = null) {
     if (h && (h.t < wd || (lo && h.t > lo && h.t < hiD)) && (!best || h.t < best.t)) best = { ...h, v, pen: h.t > wd };
   }
   const end = o.clone().addScaledVector(dir, best ? best.t : wd);
-  events.push({ k: melee ? "melee" : "shot", id: e.id, g: WIDS.indexOf(e.s.w), f: [+o.x.toFixed(2), +o.y.toFixed(2), +o.z.toFixed(2)], t: [+end.x.toFixed(2), +end.y.toFixed(2), +end.z.toFixed(2)], w: wh && !best ? 1 : 0, pn: best && best.pen ? 1 : 0 });
-  if (best && best.v.s.alive) damage(best.v, e, damageFor(Wp, best.part, best.t) * (best.pen ? pm : 1), best.part === "head", best.pen, best.part, Wp, wid, { ...fl, sm: !melee && smoked(o, end) });
+  events.push({ k: melee ? "melee" : "shot", id: e.id, g: WIDS.indexOf(e.s.w), f: [+o.x.toFixed(2), +o.y.toFixed(2), +o.z.toFixed(2)], t: [+end.x.toFixed(2), +end.y.toFixed(2), +end.z.toFixed(2)], w: wh && !best ? 1 : 0, pn: best && best.pen ? 1 : 0, s: sil ? 1 : 0 });
+  if (best && best.v.s.alive) damage(best.v, e, damageFor(Wp, best.part, best.t, sil) * (best.pen ? pm : 1), best.part === "head", best.pen, best.part, Wp, wid, { ...fl, sm: !melee && smoked(o, end) });
 }
 /* a hit: raw damage before armour; part + Wp apply CS's armour (none for fire or a self-kill). wid names what did it */
 function damage(v, by, dmg, head, pen, part, Wp, wid, fl = {}) {
@@ -274,11 +314,11 @@ function damage(v, by, dmg, head, pen, part, Wp, wid, fl = {}) {
   const real = Math.min(dmg, v.s.hp);   // the health this hit really took (CS's damage report never counts past zero)
   if (by !== v && !by.bot && by.team !== v.team) { const st = statOf(by.name); st.dmg += real; st.hi++; statsDirty = true; }
   if (by !== v) { v.dmgBy.set(by.id, (v.dmgBy.get(by.id) || 0) + real); if (by.team !== v.team) by.dealt += real; }   // what this life took, from whom (assists, damage)
-  v.s.hp = Math.max(0, v.s.hp - dmg); events.push({ k: "hit", id: v.id, by: by.id, d: real, h: head ? 1 : 0, pn: pen ? 1 : 0 });
+  v.s.hp = Math.max(0, v.s.hp - dmg); events.push({ k: "hit", id: v.id, by: by.id, d: real, h: head ? 1 : 0, pn: pen ? 1 : 0, pt: part ? part[0] : "" });   // pt: the zone (head, body, stomach, arm, leg), for the range's numbers
   if (v.bot && !v.seen && by !== v && by.s) botSees(v, by);   // shot: it turns on whoever did it
   if (v.s.hp <= 0 && v.s.alive) { if (GG) {} else if (v.s.prim) dropWeapon(v.s.prim, v.s.pos, ...held(v.s, v.s.prim)); else if (COMP && v.s.sec) { dropWeapon(v.s.sec, v.s.pos, ...held(v.s, v.s.sec)); v.s.sec = null; }   // CS: the primary, or the pistol if none
      v.s.prim = null; v.s.cock = 0; v.s.alive = false; v.deaths++; if (by !== v) by.kills += by.team === v.team ? -1 : 1;   // a team kill costs a kill
-     v.respawnAt = DMLIKE ? time + RESPAWN : 0; if (DMLIKE && by.team !== v.team) G.sc[by.team]++; if (SLOT != null) { if (!by.bot && by.team !== v.team) boardHit(SLOT, MAP_ID, by.name, 1, 0); if (!v.bot) boardHit(SLOT, MAP_ID, v.name, 0, 1); }
+     v.respawnAt = DMLIKE ? time + (RANGE ? (RG.drill ? 0 : 1) : RESPAWN) : 0; if (DMLIKE && by.team !== v.team) G.sc[by.team]++; if (SLOT != null) { if (!by.bot && by.team !== v.team) boardHit(SLOT, MAP_ID, by.name, 1, 0); if (!v.bot) boardHit(SLOT, MAP_ID, v.name, 0, 1); }
      // an assist, as CS counts it: another enemy of the victim who did 41 or more this life, or whose flash has it blind
      let as = null, fa = 0;
      for (const [aid, d] of v.dmgBy) { const a = ents.get(aid); if (aid !== by.id && a && a.team !== v.team && d >= 41 && (!as || d > v.dmgBy.get(as.id))) as = a; }
@@ -430,7 +470,7 @@ function botRun(b, cmd) {
   const shot = weapon(s, cmd, time, (b.id * 100003 + tick) >>> 0);
   if (!ra0 && s.reloadAt) events.push({ k: "reload", id: b.id, w: WIDS.indexOf(s.w) });
   if (shot && !shot.nade) { b.protect = 0; if (b.burstLeft > 0 && --b.burstLeft === 0) b.pauseUntil = time + .25 + Math.random() * .25;
-    for (const d of shot.dirs || [shot.dir]) resolveShot(b, d, time, !!shot.melee, {}, shot.w); }
+    for (const d of shot.dirs || [shot.dir]) resolveShot(b, d, time, !!shot.melee, { sil: shot.sil }, shot.w); }
 }
 /* a straight walk from a to b fits a body: clear at the knees, chest and head, and at both shoulders (one ray at waist
    height passed under a market stall's counter and bots walked into it, audit 2026-11-23) */
@@ -442,6 +482,7 @@ function bodyClear(a, b) {
 }
 function botTick(b) {
   const s = b.s; if (!s.alive) return;
+  if (RANGE) return dummyTick(b);
   if (COMP && G.ph === "live") {
     b.wantPlant = b === BOMB.by && siteAt(s.pos) >= 0 && !b.seen;
     b.wantDefuse = b.team === 0 && !!BOMB.planted && !b.seen && Math.hypot(s.pos.x - BOMB.planted.p.x, s.pos.z - BOMB.planted.p.z) < 1.3;
@@ -568,7 +609,7 @@ if (!W.layout) { const PK = []; let pkId = 1;   // the layout once per map; each
 }
 /* the map's own pickups belong to the respawn modes (audit 2026-11-23): in a round mode, as in CS, everything is bought
    or picked up from the dead. A free AWP, armour and helmet, health and ammo on the map made the buy menu pointless */
-if (!ROUNDS) for (const x of W.layout) PK.push({ ...x, id: pkId++, p: x.p.clone(), at: 0 });
+if (!ROUNDS && !RANGE) for (const x of W.layout) PK.push({ ...x, id: pkId++, p: x.p.clone(), at: 0 });
 /* a new round or match starts with every pickup back and nothing dropped lying around */
 function resetPickups() { for (let i = PK.length - 1; i >= 0; i--) { if (!PK[i].home) PK.splice(i, 1); else PK[i].at = 0; } NG.length = SMOKES.length = FIRES.length = DECOYS.length = 0; }
 function dropWeapon(w, pos, mag, res) {
@@ -691,9 +732,9 @@ function compKit(e, keep) {
 /* buying: CS's rules - in the buy zone, in freeze time or the first 20 s, with the money; a gun replaces (drops) the one in
    its slot; armour 650, armour + helmet 1000 (the helmet alone 350 on full armour); four grenades at most, two flashes */
 function buy(e, item) {
-  const s = e.s, P = PRICE[item === "molotov" && e.team === 0 ? "incendiary" : item]; if (!P || !canBuy(e)) return false;
+  const s = e.s, P = PRICE[item === "molotov" && e.team === 0 ? "incendiary" : item]; if (!P || !(RANGE || canBuy(e))) return false;   // the range: anything, anywhere, free
   if (OFF.has(item)) return false;   // switched off for now (sim.js OFF)
-  let price = P[0]; if (P[1] != null && P[1] !== e.team) return false;
+  let price = RANGE ? 0 : P[0]; if (!RANGE && P[1] != null && P[1] !== e.team) return false;
   const nadeCount = NADES.reduce((t, n) => t + s.nades[n], 0);
   if (item === "vest") { if (s.armor >= 100) return false; }
   else if (item === "vesthelm") { if (s.armor >= 100 && s.helmet) return false; if (s.armor >= 100) price = 350; }
@@ -705,7 +746,8 @@ function buy(e, item) {
   pay(e, -price);
   if (item === "vest") s.armor = 100; else if (item === "vesthelm") { s.armor = 100; s.helmet = true; } else if (item === "kit") e.kit = true; else if (item === "zeus") s.zeus = true;
   else if (NADES.includes(item)) s.nades[item]++;
-  else { const mine = WEAPONS[item].slot === "s" ? s.sec : s.prim; if (mine) dropWeapon(mine, s.pos, ...held(s, mine)); equip(s, item); s.deployUntil = (e.bot ? time : e.clock) + WEAPONS[item].deploy; }
+  else { const mine = WEAPONS[item].slot === "s" ? s.sec : s.prim; if (mine && !RANGE) dropWeapon(mine, s.pos, ...held(s, mine)); equip(s, item); s.deployUntil = (e.bot ? time : e.clock) + WEAPONS[item].deploy;
+    if (RANGE && WEAPONS[item].slot === "p") for (const d of ents.values()) if (d.bot && d.s.alive) equip(d.s, item); }   // the targets take up the gun you chose
   events.push({ k: "buy", id: e.id, i: item, m: e.money });
   return true;
 }
@@ -914,12 +956,14 @@ function step() {
       if (!co0 && e.s.cock) events.push({ k: "pin", id: e.id });
       if (COMP) { e.wantPlant = e.s.w === "c4" && !!cmd.fire; e.wantDefuse = !!cmd.use; }
       if (shot && shot.nade) { e.protect = 0; spawnNade(e, shot.nade, shot.str); }
-      else if (shot) { e.protect = 0; const vt = svt, ns = !!(WEAPONS[shot.w || e.s.w] || {}).scoped && !shot.z; for (const d of shot.dirs || [shot.dir]) resolveShot(e, d, vt, !!shot.melee, { ns }, shot.w); }
+      else if (shot) { e.protect = 0; const vt = svt, ns = !!(WEAPONS[shot.w || e.s.w] || {}).scoped && !shot.z; for (const d of shot.dirs || [shot.dir]) resolveShot(e, d, vt, !!shot.melee, { ns, sil: shot.sil }, shot.w); }
       usePickups(e, cmd);
     }
+    if (RANGE && RG.inf) rangeRefill(e);
     if (e.q.length > 64) e.q.splice(0, e.q.length - 64);
   }
   for (const e of ents.values()) if (!e.s.alive && e.respawnAt && time >= e.respawnAt) spawnAt(e);
+  if (RANGE) rangeDrill();
   match();
   tickPickups();
   tickNades();
@@ -991,14 +1035,14 @@ function sendKillcam(v, by) {
    see whom is worked out every other tick and held between */
 let pkSig = "", pkVer = 0; const visHold = new Map();
 function snapshot(full) {
-  const row = (e, mine, vis) => [e.id, e.team, e.bot ? 1 : 0, r2(e.s.pos.x), r2(e.s.pos.y), r2(e.s.pos.z), r3(e.s.yaw), r3(e.s.pitch), r2(e.s.duck), e.s.alive ? 1 : 0, r2(e.s.vel.x), r2(e.s.vel.z), WIDS.indexOf(e.s.w), mine ? e.s.hp : null, vis, r2(e.walk || 0), e.s.alive && !e.s.onGround ? 1 : 0];   // an enemy's health is not sent
+  const row = (e, mine, vis) => [e.id, e.team, e.bot ? 1 : 0, r2(e.s.pos.x), r2(e.s.pos.y), r2(e.s.pos.z), r3(e.s.yaw), r3(e.s.pitch), r2(e.s.duck), e.s.alive ? 1 : 0, r2(e.s.vel.x), r2(e.s.vel.z), WIDS.indexOf(e.s.w), mine ? e.s.hp : null, vis, r2(e.walk || 0), e.s.alive && !e.s.onGround ? 1 : 0, silOn(e.s) ? 1 : 0];   // an enemy's health is not sent; the last: the gun in hand silenced (2026-11-29)
   if (tick % 640 === 0) { for (const [k, v] of seenTill) if (v < time) seenTill.delete(k); visHold.clear(); }   // forget old sightings every 10 s
   const listFor = viewer => { const out = []; for (const e of ents.values()) { if (e === viewer) continue; const key = viewer.id * 100000 + e.id; let v = full ? undefined : visHold.get(key); if (v === undefined) { v = sendable(viewer, e); visHold.set(key, v); } if (v) out.push(row(e, e.team === viewer.team, v === 2 ? 0 : 1)); } return out; };
   // every pickup, with the seconds until a taken one comes back (0 = there now), so the page can show where it will be
   const pk = PK.filter(x => !GG || x.kind !== 0).map(x => [x.id, x.kind, x.kind ? -x.kind : WIDS.indexOf(x.w), r2(x.p.x), r2(x.p.y), r2(x.p.z), x.at ? Math.max(0, Math.ceil(x.at - time)) : 0]);
   { const sig = JSON.stringify(pk); if (sig !== pkSig) { pkSig = sig; pkVer++; } }
   const ev = events; events = [];
-  const ng = NG.map(g => [g.id, NADES.indexOf(g.kind), r2(g.p.x), r2(g.p.y), r2(g.p.z)]), left = x => Math.max(0, r2(x.until - time));
+  const ng = NG.map(g => [g.id, NADES.indexOf(g.kind), r2(g.p.x), r2(g.p.y), r2(g.p.z), g.by ? g.by.team : null]), left = x => Math.max(0, r2(x.until - time));
   const sm = full && SMOKES.map(c => [c.id, r2(c.p.x), r2(c.p.y), r2(c.p.z), left(c)]), fi = full && FIRES.map(f => [f.id, r2(f.p.x), r2(f.p.y), r2(f.p.z), left(f)]);
   for (const e of ents.values()) {
     if (e.bot || !e.ws || e.ws.readyState !== 1) continue;
@@ -1007,10 +1051,10 @@ function snapshot(full) {
     if (e.pkv !== pkVer) { msg.pk = pk; e.pkv = pkVer; }
     if (full) Object.assign(msg, { a: e.ack, me: {
       p: [s.pos.x, s.pos.y, s.pos.z], v: [s.vel.x, s.vel.y, s.vel.z], d: s.duck, g: s.onGround, j: s.jumpHeld, h: s.hp, al: s.alive,
-      m: s.mag, r: s.res, ra: s.reloadAt, ns: s.nextShot, sp: s.spray, ls: s.lastShot, px: s.punchX, py: s.punchY, ac: r3(s.acc || 0), tg: r3(s.tag || 0), st: r2(s.stamina || 0), ld: s.landed ? 1 : 0, ck: e.clock, ra2: e.respawnAt ? e.respawnAt - time : 0, pr: e.protect > time ? e.protect - time : 0,
+      m: s.mag, r: s.res, ra: s.reloadAt, ns: s.nextShot, sp: s.spray, ls: s.lastShot, px: s.punchX, py: s.punchY, ac: r3(s.acc || 0), tg: r3(s.tag || 0), pf: s.pflip || "", sf: s.sflip || "", sx: s.silAt || 0, st: r2(s.stamina || 0), ld: s.landed ? 1 : 0, ck: e.clock, ra2: e.respawnAt ? e.respawnAt - time : 0, pr: e.protect > time ? e.protect - time : 0,
       w: s.w, pm: s.prim, la: s.last, z: s.zoom, du: s.deployUntil, zh: s.zoomHeld, sc: s.sec, pa: s.pa, sa: s.sa, tr: s.trig, co: s.cock,
       nd: NADES.map(n => s.nades[n]), ar: s.armor, hm: s.helmet ? 1 : 0, te: e.team, zs: s.zeus ? 1 : 0, bo: s.burstOn ? 1 : 0, bl2: s.burstLeft,
-      ...(COMP ? { mo: e.money, kit: e.kit ? 1 : 0, c4: s.c4 ? 1 : 0, ib: canBuy(e) ? 1 : 0,
+      ...(COMP ? { mo: e.money, kit: e.kit ? 1 : 0, c4: s.c4 ? 1 : 0, ib: RANGE || canBuy(e) ? 1 : 0,
         pp: BOMB.plant && BOMB.plant.by === e ? r2((time - BOMB.plant.t0) / CM.plant) : 0, dp: BOMB.defuse && BOMB.defuse.by === e ? r2((time - BOMB.defuse.t0) / BOMB.defuse.need) : 0,
         bd: e.team === 1 && BOMB.drop ? P3(BOMB.drop) : 0, tmo: [...ents.values()].filter(x => x.team === e.team).map(x => [x.id, x.money | 0]) } : {}), bl: e.blindUntil > time ? r2(e.blindUntil - time) : 0, sn: e.spawnN, syw: e.spawnN ? s.yaw : 0 },
       pv: e.pv && e.pv.length ? e.pv.splice(0) : undefined, sm, fi, sp: SPOT[e.team].map(v => [v.id, r2(v.s.pos.x), r2(v.s.pos.z)]), dc: DECOYS.filter(d => d.by.team !== e.team).map(d => [d.id, r2(d.p.x), r2(d.p.z)]), gm: { m: MODE, ph: G.ph, tl: Math.max(0, Math.ceil(G.until - time)), rn: G.round, sc: G.sc, msg: G.msg, fz: frozen(), rs: RT && G.rtSite != null && SITES[G.rtSite] ? SITES[G.rtSite].name : undefined, dc: DC ? { k: e.kills, d: e.deaths, need: MODES.dc.kills, pen: MODES.dc.penalty, el: G.dcStart && G.ph === "live" ? r2(time - G.dcStart) : 0 } : undefined,
@@ -1050,6 +1094,10 @@ function roster() {
       } else if (m.t === "say" || m.t === "radio" || m.t === "ping") { talk(e, m);
       } else if (m.t === "vote") { castVote(e, !!m.y);
       } else if (m.t === "fin" && FINISHES.includes(m.f)) { e.fin = FINISHES.indexOf(m.f); roster();
+      } else if (m.t === "range" && RANGE) {   // the range panel's switches
+        for (const k of ["armor", "strafe", "inf", "drill"]) if (typeof m[k] === "boolean") RG[k] = m[k];
+        for (const d of ents.values()) if (d.bot && d.s.alive) { d.s.armor = RG.armor ? 100 : 0; d.s.helmet = RG.armor; if (m.reset) { d.s.hp = 100; spawnAt(d); } }
+        ws.send(JSON.stringify({ t: "rg", ...RG }));
       } else if (m.t === "u") {
         // unstuck (group feedback 2026-11-01: fell into a pit and could not get out): a self-kill, as CS's "kill" - a death
         // on the board, no kill for anyone, the normal respawn - at most once every 10 s
@@ -1160,7 +1208,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify({ me: st ? statView(st) : null, top: Object.values(STATS).sort((a, b) => b.k - a.k).slice(0, 8).filter(x => x.k > 0).map(x => ({ name: x.n, k: x.k, kd: +(x.k / Math.max(1, x.d)).toFixed(2), hs: x.k ? Math.round(100 * x.hs / x.k) : 0 })) })); return; }
   if (p === "/rooms") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify([...rooms.values()].filter(r => r.code === "DAILY").map(r => ({ ...r.info(), skip: MAP_SKIP, preview: "maps/" + r.map + "-preview.jpg", online: [...rooms.values()].reduce((n, x) => n + x.info().humans, 0) })))); return; }
-  const ok = /^\/(index\.html|preview\.html|game\.js|sim\.js|models\.js|client\/[\w-]+\.js|vendor\/[\w./-]+|maps\/[\w.-]+|sounds\/[\w.-]+\.mp3|models\/[\w.-]+\.glb)$/.test(p) && !p.includes("..");
+  const ok = /^\/(index\.html|preview\.html|game\.js|sim\.js|weapons\.js|models\.js|client\/[\w-]+\.js|vendor\/[\w./-]+|maps\/[\w.-]+|sounds\/[\w.-]+\.mp3|models\/[\w.-]+\.glb)$/.test(p) && !p.includes("..");
   const f = path.join(ROOT, p);
   if (!ok || !f.startsWith(ROOT + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); res.end("not found"); return; }
   const type = MIME[path.extname(f)] || "application/octet-stream", cache = p.startsWith("/vendor/") || p.startsWith("/maps/") || p.startsWith("/sounds/") || p.startsWith("/models/") ? "public, max-age=86400" : "no-cache";
@@ -1192,6 +1240,7 @@ wss.on("connection", (ws0, req) => {
     const code = newCode(), title = (q.get("title") || name + "'s room").replace(/[^\w .'-]/g, "").slice(0, 24) || code;
     const bpt = parseInt(q.get("bpt"), 10), bots = process.env.TEST_BOTS ? process.env.TEST_BOTS.split(",").map(Number) : q.get("bots") === "0" ? [0, 0] : bpt >= 1 && bpt <= 5 ? (q.get("mode") === "wing" ? null : [bpt, bpt]) : null;   // TEST_BOTS "ct,t": test only   // a private room: today's map, no bots or 1-5 a side
     if (q.get("mode") === "dc") room = createRoom(code, "Daily challenge #" + dcDay(), "dc", q.get("team") === "t" ? [4, 0] : [0, 4], false, dcMap(), "hard");   // the bots take the other side
+    else if (q.get("mode") === "range") room = createRoom(code, "Range", "range", [0, 7], false, "range", "normal", null, { gun: q.get("gun") });   // the targets on the other side
     else room = createRoom(code, title, ["comp", "gg", "wing", "rt"].includes(q.get("mode")) ? q.get("mode") : "dm", bots, false, DAILY_LIST[dailyAt], DIFF[q.get("diff")] ? q.get("diff") : "normal", q.get("frz") && FREEZES.includes(+q.get("frz")) ? +q.get("frz") : null); rooms.set(code, room); log(`room ${code} "${title}" created by ${name}`);   // Deathmatch, or Competitive (2026-11-14)
   } else room = rooms.get((q.get("room") || "DAILY").toUpperCase());
   if (!room) { ws0.send(JSON.stringify({ t: "x", why: "No room with that code" })); ws0.close(4004, "no such room"); return; }

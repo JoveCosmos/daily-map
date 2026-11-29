@@ -18,6 +18,17 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   (`groundMove`: raised a step, `STEP` = 18 units, for the move across, then stood on the highest walkable floor under
   a disc as wide as the body, `support`); in the air, or when that fails, the capsule is pushed out of the map. Route
   links (`buildNav`) must fit a body, not only a centre line, and the bomb-site rule is here too (`bombSites`).
+- **`weapons.js` holds every gun's numbers.** One profile per weapon in parts: `ballistics` (damage, head multiplier,
+  armour ratio, falloff, wall penetration, rounds a minute, magazine, reserve, the reload split into its magazine out /
+  in / bolt phases, mobility, tagging), `spread` (standing, crouched, running, in the air, on landing, the spray's own
+  build-up), `recoil` (the spray pattern, recovery after a tap and after a spray), `feel` (the viewmodel's springs, FOV
+  punch, shake, bob), `audio` (the recorded clip and the synthesizer's voice), `visuals` (flash shape, tracer every Nth
+  round, case calibre) and an optional `silencer`. A class template (`CLASSES`: pistol, smg, rifle, sniper, shotgun,
+  heavy) fills what a gun leaves out; `TEMPLATE` shows every field. `flatten()` gives `sim.js` the flat `WEAPONS` table
+  the rest of the code reads. **The order of `PROFILES` is the weapon's id on the wire (`WIDS`): append, never reorder.**
+  A reload counts the new magazine when it seats (`phases.in`), so switching away after that keeps it (CS's reload
+  cancel). The silencer state is `pflip`/`sflip` (the primary or pistol turned away from its default) and `silAt`
+  (when a turn finishes); `silOn(s)` reads it, `out.sil` marks a shot, and the server applies its falloff.
 - **`server/server.js` is the authority.** It runs the simulation at 64 ticks a second, applies each player's queued
   commands, owns health, kills, pickups, bots and rooms, and sends each player the others every tick and its own state
   every other tick (`snapshot(full)`; the pickups only when they change; compressed). It rewinds other players to what
@@ -30,7 +41,8 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   interpolated two updates plus the measured jitter in the past (`interp`, 35-250 ms). It also does rendering, the HUD, the menu, settings and touch controls.
 - **`client/` holds the rest of the client, one module per part:** `core.js` (renderer, scene, camera, URL switches,
   `$`, `nowS`: no game state, safe to import anywhere), `audio.js`, `fx.js`, `talk.js`, `comp.js` (buy menu, lineups,
-  sites, bomb), `radar.js`, `nades.js`, `viewmodel.js` (guns in hand, arms) and `killcam.js`. They import game state from
+  sites, bomb), `radar.js`, `nades.js`, `viewmodel.js` (guns in hand, arms), `killcam.js` and `range.js` (the shooting range's numbers,
+  panel, spray-wall pattern, grenade arc and models table). They import game state from
   `game.js` and `game.js` imports them back. Two rules make that work: **only the module that declares a variable
   assigns it** (an imported binding is read-only; other modules call a setter such as `setBlind`, `recoilFx`,
   `releaseMouse`), and **a module never reads `game.js` state while it loads** (that state does not exist yet; build
@@ -38,7 +50,10 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 - **Modes, grenades and the bomb are the server's alone.** Deathmatch, Competitive (money, buying, the C4, rounds,
   halftime, votes), Wingman (Competitive two a side on one site, `MODES.wing`), Retakes (`MODES.rt`: the bomb planted when the freeze ends,
   Ember spawned around it, set loadouts in `rtKit`, no buying), Gun Game (`LADDER`, `ggKit`, `ggLevel`;
-  no pickups or drops) and the daily challenge (`MODES.dc`, solo against four bots) live in `server.js`; `DMLIKE` and
+  no pickups or drops), the daily challenge (`MODES.dc`, solo against four bots) and the shooting range (`MODES.range`,
+  `RANGE`: one player on a code-built map, `rangeParts` in sim.js and `maps/range.json`; seven targets that never shoot,
+  `dummyTick`; every buy free; endless ammunition, `rangeRefill`; the panel's switches arrive as `{t: "range"}`; the
+  reaction drill, `rangeDrill`) live in `server.js`; `DMLIKE` and
   `COMP` group them, and `game.js` mirrors that with `dmLike()` and `compLike()`; grenades fly there too (`tickNades`), and clients only draw what each snapshot
   lists (grenades, smokes, fires). The buy prices are kept in two places, `PRICE` in `server.js` and in `client/comp.js`: change
   both.
@@ -103,7 +118,7 @@ multiplayer correct, and the traps that already cost time once. Read it before t
    line of sight, when very close, or briefly after being seen; unseen running enemies are sent as footsteps only.
    Enemy health is never sent. A new piece of state needs the same thought.
 4. **Every player-state field lives in four places.** `newPlayer` and `copyPlayer` in `sim.js`, the snapshot's `me` in
-   `server.js`, and the reconcile in `game.js`. Miss one and prediction drifts, or a copied array is shared between the
+   `server.js`, and the reconcile in `game.js` (the silencer's `pflip`, `sflip`, `silAt` are the latest: `pf`, `sf`, `sx`). Miss one and prediction drifts, or a copied array is shared between the
    prediction and the server's state. `copyPlayer` copies arrays and objects, never shares them.
 5. **Measure netcode, do not eyeball it.** `server/nettest.mjs` connects protocol-level clients with simulated latency
    (`FAKE_LAG_MS`) and reports hit registration and prediction error. Run it after touching movement, weapons or the tick.
@@ -113,6 +128,11 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 
 ## Traps already hit (do not relearn them)
 
+- A `//` comment added at the end of a line inside a longer line comments out the rest of it (happened three times):
+  use `/* */` when the line goes on. Parse every edited file as a module (acorn) and load the page before calling it done.
+- A HUD element whose CSS sets `display` ignores the `hidden` attribute: add `#id[hidden]{display:none}` with it.
+- Code-built soldiers and guns are dozens of small meshes, a draw each: `mergeByMaterial` (models.js) joins the ones
+  that share a material inside each group (the public build's phone draws 567 to 416). Keep a mesh you look up apart.
 - **Shots land on whole ticks.** A gun's cycle (0.1 s for the AK) is not a whole number of ticks; rounding each gap up
   fired the AK at 549 a minute, and recovery that started "after the cycle" ran on the tick of every next shot, so a
   held spray never got past the pattern's first entries. The next shot carries the remainder, and recovery waits a tick
@@ -186,8 +206,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 
 ## Testing a change
 
+- The shooting range is the test bench for a gun, a model or a sound: `?range=<gun id>` opens it holding that gun (the
+  menu card "Shooting range" otherwise). Targets at 5 to 50 m, your numbers on screen, P for the panel: the gun's
+  sound beside you, far off and behind a wall, its spray pattern on the spray wall, every model on the table behind you.
 - `node server/feeltest.mjs`: the weapons and movement in `sim.js` against CS's numbers (damage and armour, spray and
-  recovery, tagging, falloff, wallbangs, bursts, the Zeus, landing and bunny hops; a held spray and the rate of fire
+  recovery, tap against spray, tagging, falloff, wallbangs, bursts, the Zeus, landing and bunny hops, landing spread,
+  reload phases and reload cancel, the silencer, the AK's one-tap and the M4A4's two hits through a helmet; a held spray and the rate of fire
   through `weapon()` tick by tick; steps, ramps, rough floors, ledges, the counter-strafe) and that prediction replays
   exactly. No server needed.
 - The first-person hands: `node --experimental-websocket tools/handlab.mjs [game dir] [out dir] [guns]` poses the arms on each gun as the game does and

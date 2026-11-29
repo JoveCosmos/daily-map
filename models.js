@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 const M = (color, roughness = .7, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
 const TEX = {}, rnd = (() => { let a = 7; return () => ((a = Math.imul(a ^ a >>> 15, 2654435761) + 1013904223 | 0) >>> 0) / 4294967296; })();
@@ -172,7 +173,36 @@ const IMPORTED = {
   glock: { file: "hy-glock.glb", rot: -Math.PI / 2, own: true },
   usp: { file: "hy-usp.glb", rot: Math.PI / 2, own: true, like: "glock" },   // sized as a bare pistol, the suppressor added in code
   knife: { file: "hy-knife-atlas.glb", rot: -Math.PI / 2, own: true },       // Atlas: teal blade
-  knifeE: { file: "hy-knife-ember.glb", rot: -Math.PI / 2, own: true, like: "knife" }   // Ember: black blade
+  knifeE: { file: "hy-knife-ember.glb", rot: -Math.PI / 2, own: true, like: "knife" },  // Ember: black blade
+  /* the 2026-11-29 batch, made from the prompts in /srv/fps-poc-assets/prompts (server only), each turned barrel +X, top
+     up; the AUG and FAMAS came out as ordinary rifles, not bullpups, and the one asked for as the MAC-10 as a steel
+     pistol, so it is the P250 here */
+  aug: { file: "hy-aug.glb", rot: Math.PI / 2, own: true },
+  sg553: { file: "hy-sg553.glb", rot: Math.PI / 2, own: true },
+  m4a1s: { file: "hy-m4a1s.glb", rot: Math.PI / 2, own: true },     // its silencer is part of the model
+  p250: { file: "hy-p250.glb", rot: Math.PI / 2, own: true },       // its own run since the evening (the steel pistol is in the server's inventory)
+  fiveseven: { file: "hy-fiveseven.glb", rot: Math.PI / 2, own: true },
+  tec9: { file: "hy-tec9.glb", rot: Math.PI / 2, own: true },
+  cz75: { file: "hy-cz75.glb", rot: Math.PI / 2, own: true },
+  mp7: { file: "hy-mp7.glb", rot: Math.PI / 2, own: true },
+  ump: { file: "hy-ump.glb", rot: Math.PI / 2, own: true },
+  zeus: { file: "hy-zeus.glb", rot: Math.PI / 2, own: true },
+  /* grenades and the bomb (2026-11-29): round or boxy, so not straightened (levelRoll reads a long axis they lack); the
+     incendiary is Atlas's fire, drawn for team 0 in place of the bottle, fitted like the smoke can */
+  he: { file: "hy-he.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  flash: { file: "hy-flash.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  smoke: { file: "hy-smoke.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  molotov: { file: "hy-molotov.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  incendiary: { file: "hy-incendiary.glb", rot: Math.PI / 2, own: true, noLevel: true, like: "smoke" },
+  decoy: { file: "hy-decoy.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  c4: { file: "hy-c4.glb", rot: Math.PI / 2, own: true, noLevel: true },
+  nova: { file: "hy-nova.glb", rot: Math.PI / 2, own: true },
+  p90: { file: "hy-p90.glb", rot: Math.PI / 2, own: true },
+  ssg08: { file: "hy-ssg08.glb", rot: Math.PI / 2, own: true },     // the bipod it came with is cut off
+  negev: { file: "hy-negev.glb", rot: Math.PI / 2, own: true },     // its legs came standing, cut off
+  xm1014: { file: "hy-xm1014.glb", rot: Math.PI / 2, own: true },
+  famas: { file: "hy-famas.glb", rot: Math.PI / 2, own: true, dy: -.056 },   // topped to the code FAMAS's carry handle its barrel ended 5.6 cm over the flash
+  galil: { file: "hy-galil.glb", rot: Math.PI / 2, own: true }
 };
 /* two cuts of every Hunyuan 3D file (2026-11-22): the full one (30k faces, colour + normal + metal maps) for the gun in your
    own hands on a computer, and the m- one (5k faces, a 512 colour map only) for guns in other players' hands, and for
@@ -183,6 +213,20 @@ export function setLite(v) { LITE = !!v; }
 export const BUST = "?v=20261123";
 export const fileFor = f => (LITE ? "m-" : "") + f;
 const LOADED = {}, LOADED3 = {};
+/* floor pickups from Hunyuan 3D models (2026-11-29), by pickup kind: the light cut on every device, sized like the code-built
+   ones they replace (size: the longest side, or the height for tall ones) and stood at base; the ammo box stays code-built */
+const PROPS = { 2: { file: "m-hy-kevlar.glb", size: .78, tall: true, base: .1 }, 3: { file: "m-hy-firstaid.glb", size: .4, base: .42 } }, PROPL = {};
+export async function loadProps(loader) {
+  await Promise.all(Object.entries(PROPS).map(async ([k, d]) => { try {
+    const s = (await loader.loadAsync("models/" + d.file + BUST)).scene, root = new THREE.Group(); root.add(s);
+    s.traverse(o => { if (o.isMesh) { o.material.userData.shared = true; o.geometry.userData.shared = true; o.castShadow = false; } });
+    let b = new THREE.Box3().setFromObject(root), e = b.getSize(new THREE.Vector3());
+    root.scale.setScalar(d.size / (d.tall ? e.y : Math.max(e.x, e.z))); root.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(root);
+    root.position.set(-(b.min.x + b.max.x) / 2, d.base - b.min.y, -(b.min.z + b.max.z) / 2); PROPL[k] = root;
+  } catch (e) {} }));
+  return Object.keys(PROPL).length;
+}
+export const propModel = kind => PROPL[kind] ? PROPL[kind].clone() : null;
 export async function loadGunModels(loader) {
   await Promise.all(Object.entries(IMPORTED).flatMap(([w, d]) => [
     (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST)).scene); if (LITE) LOADED[w] = LOADED3[w]; } catch (e) {} })(),
@@ -190,13 +234,15 @@ export async function loadGunModels(loader) {
   return Object.keys(LOADED);
 }
 function fitImported(w, d, scene) {
-  const code = codeGun(d.like || w), cb = new THREE.Box3().setFromObject(code); disposeTree(code);
+  /* fitted to the code-built gun's size; a gun drawn as a copy of another (VARIANT) is measured on the code-built copy,
+     not on whichever file of its base had loaded by then (the size changed with the loading order) */
+  const code = codeGun(d.like || w, false, true), cb = new THREE.Box3().setFromObject(code); disposeTree(code);
   bakeSkins(scene); const root = new THREE.Group(); scene.rotation.y += d.rot; root.add(scene);
   if (!d.noLevel) levelRoll(root, scene);
-  scene.traverse(o => { if (o.isMesh) { if (!d.own) o.material = MAT[d.mats[o.material.name]] || MAT.gunmetal; else { o.material.userData.shared = true; if (!/^knife/.test(w)) o.material.userData.hy = 1; if (d.dark) o.material.color.multiplyScalar(d.dark); } o.castShadow = true; o.geometry.userData.shared = true; } });
+  scene.traverse(o => { if (o.isMesh) { if (!d.own) o.material = MAT[d.mats[o.material.name]] || MAT.gunmetal; else { o.material.userData.shared = true; if (!NOFIN.has(w)) o.material.userData.hy = 1; if (d.dark) o.material.color.multiplyScalar(d.dark); } o.castShadow = true; o.geometry.userData.shared = true; } });
   let b = new THREE.Box3().setFromObject(root); root.scale.setScalar((cb.max.z - cb.min.z) / (b.max.z - b.min.z)); root.updateMatrixWorld(true);
   b = new THREE.Box3().setFromObject(root);
-  root.position.set((cb.min.x + cb.max.x) / 2 - (b.min.x + b.max.x) / 2, cb.max.y - b.max.y, cb.min.z - b.min.z);
+  root.position.set((cb.min.x + cb.max.x) / 2 - (b.min.x + b.max.x) / 2, cb.max.y - b.max.y + (d.dy || 0), cb.min.z - b.min.z);   // dy: a gun whose top is not the code gun's top, so its barrel meets the flash
   return root;
 }
 /* upright about the barrel (2026-11-22): the generated files come with some roll of their own (the Maverick lay 45 degrees
@@ -233,16 +279,31 @@ function bakeSkins(scene) {
   }
   scene.traverse(o => { if (o.isBone) o.visible = false; });
 }
-export function gunModel(w, team = 0, third = false) {
+/* what takes no weapon finish: knives keep their team blade, grenades and the bomb are not skinned */
+const NOFIN = new Set(["knife", "knifeE", "he", "flash", "smoke", "molotov", "incendiary", "decoy", "c4"]);
+/* team: 0 Atlas, 1 Ember, null when unknown (a flying grenade from an old server); Atlas's fire is the incendiary can */
+/* where a gun's muzzle is, in its holder: how far forward it reaches and the height of its bore (the middle of what lies
+   in its front 2 cm), so a silencer screws onto the barrel and not the handguard */
+const SILTIP = {};
+function tipOf(g) {
+  g.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(g), v = new THREE.Vector3(); let lo = Infinity, hi = -Infinity;
+  g.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (v.z < bb.min.z + .02) { lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); } } });
+  return { front: -bb.min.z, y: lo < hi ? (lo + hi) / 2 : .034 };
+}
+export function gunModel(w, team = null, third = false) {
   const L = third && !LITE ? LOADED3 : LOADED;   // third person: the light cut
   if (w === "knife" && team && L.knifeE) w = "knifeE";   // each team's own knife
+  if (w === "molotov" && team === 0 && L.incendiary) w = "incendiary";
   if (L[w]) { const g = new THREE.Group(); g.add(L[w].clone());
-    if (w === "usp") { g.add(tube(.016, .15, MAT.black, .175, .04)); g.add(tube(.017, .004, MAT.gunmetal, .1, .04)); }   // the USP-S suppressor
+    if (w === "usp") { const sil = new THREE.Group(); sil.name = "silencer"; sil.add(tube(.016, .15, MAT.black, .175, .04)); sil.add(tube(.017, .004, MAT.gunmetal, .1, .04)); g.add(sil); }   // the USP-S suppressor, on by default
+    else if (w === "m4") {   // the Maverick's silencer (2026-11-29), screwed on with right click: at its own muzzle, off by default
+      const T = SILTIP[w] || (SILTIP[w] = tipOf(g)), sil = new THREE.Group(); sil.name = "silencer"; sil.visible = false;
+      sil.add(tube(.021, .19, MAT.black, T.front + .085, T.y)); sil.add(tube(.023, .006, MAT.gunmetal, T.front + .005, T.y)); sil.traverse(o => { o.userData.nohand = true; }); g.add(sil); }   // nohand: the hands measure the gun as it was without it
     return g; }   // a holder: callers scale and turn it, the fit inside stays
   return codeGun(w, third);
 }
-function codeGun(w, third = false) {
-  if (VARIANT[w]) return variant(w, gunModel(VARIANT[w], 0, third));
+function codeGun(w, third = false, pure = false) {
+  if (VARIANT[w]) return variant(w, pure ? codeGun(VARIANT[w], third, true) : gunModel(VARIANT[w], 0, third));
   const g = new THREE.Group(), add = m => g.add(m);
   if (w === "knife") {
     add(profile([[0, -.012], [.16, -.012], [.215, .004], [.17, .016], [.0, .016]], .005, MAT.blade, .0015));
@@ -580,7 +641,7 @@ function fighter(team, F) {
 
   return {
     root, head: bones.head, rim, gun: () => mount.children[0] || null,   // the gun in their hands (its case leaves from its port: client/fx.js)
-    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = applyFinish(gunModel(w, team, true), fin); m.scale.setScalar(1.05); mount.add(m); mount.userData.w = w; },
+    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); mount.userData.w = w; },
     /* o.move: the walk's direction from the facing (radians, 0 ahead), o.dead: 0..1 into the fall, o.air: 0..1 off the
        ground, o.land: 1..0 just after landing, o.act: { k: reload | cock | throw | plant | defuse, p: 0..1 through it } */
     pose(speed, phase, duck, pitch, o = {}) {
@@ -639,6 +700,27 @@ function fighter(team, F) {
   };
 }
 const hashName = s => { let h = 7; for (const c of String(s || "")) h = Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0; return h; };
+/* fewer draws for what is built in code (2026-11-29: the public build, without the generated models, drew 567 times a
+   frame on a phone against a budget of 450): inside each group, the meshes that share a material (and shadow casting)
+   become one mesh with their places baked in. Every group still moves on its own (a code soldier's limbs, a gun's
+   holder), so posing is unchanged; meshes in keep stay apart (the head, which is looked up), vertex-coloured ones too */
+export function mergeByMaterial(root, keep = new Set()) {
+  const visit = g => {
+    const by = new Map();
+    for (const c of g.children) if (c.isMesh && !c.isSkinnedMesh && !keep.has(c) && c.geometry && !(c.material && c.material.vertexColors) && !Array.isArray(c.material)) {
+      const k = c.material.uuid + "|" + c.castShadow + "|" + c.receiveShadow + "|" + (c.name || ""); if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+    for (const list of by.values()) if (list.length > 1) {
+      const geos = list.map(m => { m.updateMatrix(); const gg = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); gg.applyMatrix4(m.matrix);
+        for (const a of Object.keys(gg.attributes)) if (a !== "position" && a !== "normal" && a !== "uv") gg.deleteAttribute(a); gg.morphAttributes = {}; return gg; });
+      const merged = geos.every(gg => gg.attributes.uv) ? mergeGeometries(geos) : null; for (const gg of geos) if (gg !== merged) gg.dispose();
+      if (!merged) continue;
+      const mm = new THREE.Mesh(merged, list[0].material); mm.castShadow = list[0].castShadow; mm.receiveShadow = list[0].receiveShadow; mm.name = list[0].name; g.add(mm);
+      for (const m of list) g.remove(m);
+    }
+    for (const c of [...g.children]) if (!c.isMesh) visit(c);
+  };
+  visit(root); return root;
+}
 export function soldier(team, name) {
   const list = HY[team ? 1 : 0];
   return list.length ? fighter(team, list[hashName(name) % list.length]) : codeSoldier(team);
@@ -695,10 +777,11 @@ function codeSoldier(team) {
   };
   const legR = leg(1), legL = leg(-1);
   const mount = new THREE.Group(); mount.position.set(.1, .32, -.22); spine.add(mount);
+  mergeByMaterial(root, new Set([head]));   // fewer draws (2026-11-29): each limb's parts of one material drawn as one
   let held = null; const rim = rimmed(root, team);   // the mount is still empty here: the gun is left out
   return {
     root, head, rim, gun: () => mount.children[0] || null,
-    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = applyFinish(gunModel(w, team, true), fin); m.scale.setScalar(1.05); mount.add(m); },
+    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); },
     /* speed in m/s, phase grows with distance walked, duck 0..1, pitch in radians */
     pose(speed, phase, duck, pitch) {
       const k = Math.min(1, speed / 4.5), sw = Math.sin(phase) * .6 * k;

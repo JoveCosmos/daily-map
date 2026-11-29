@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { WEAPONS, viewDir, clamp, OFF } from "../sim.js";
 import { TOUCH, renderer, $, scene, camera, nowS, pointerLock } from "./core.js";
 import { dotTex } from "./fx.js";
+import { gunModel } from "../models.js";
 import { AC, dest, at } from "./audio.js";
 import { myTeam, me, GM, compLike, releaseMouse, locked, connected, setLocked, esc, ws, dispose, label } from "../game.js";
 /* ── Competitive (2026-11-14): the buy menu (B, then number keys, as CS's classic menu; or a click/tap), money, the
@@ -16,11 +17,11 @@ const BUYCATS = [["Pistols", ["usp", "glock", "p250", "fiveseven", "tec9", "cz75
 const BUY = { open: false, cat: -1, free: false };
 let SITES_C = [], lastMo = null, moFlash = 0, lastBeep = 0;
 const itemName = it => ({ vest: "Kevlar", vesthelm: "Kevlar + helmet", kit: "Defuse kit", molotov: myTeam === 0 ? "Incendiary" : "Molotov" })[it] || (WEAPONS[it] || {}).name || it;
-function itemPrice(it) { const P = PRICE[it === "molotov" && myTeam === 0 ? "incendiary" : it]; if (!P) return null;
+function itemPrice(it) { const P = PRICE[it === "molotov" && myTeam === 0 ? "incendiary" : it]; if (!P) return null; if (GM && GM.m === "range") return 0;
   if (P[1] != null && P[1] !== myTeam) return null; if (it === "vesthelm" && me.armor >= 100 && !me.helmet) return 350; return P[0]; }
 /* on a computer the menu frees the mouse, as CS does: the cursor shows, a click buys, the view holds still, and closing
    it captures the mouse again (2026-11-17: it was keyboard only). Moving with the keys still works while it is open. */
-function buyMenu(on) { const was = BUY.open; BUY.open = on && GM && compLike(GM.m) && GM.m !== "rt"; BUY.cat = -1; drawBuy();
+function buyMenu(on) { const was = BUY.open; BUY.open = on && GM && (compLike(GM.m) && GM.m !== "rt" || GM.m === "range");   // the range: anything, free BUY.cat = -1; drawBuy();
   if (TOUCH || was === BUY.open) return;
   if (BUY.open) { BUY.free = true; releaseMouse(); if (document.pointerLockElement) document.exitPointerLock(); }
   else if (BUY.free) { BUY.free = false; if (locked && connected && !document.pointerLockElement) relock(); } }
@@ -34,7 +35,7 @@ function drawBuy() {
   const foot = back => TOUCH ? `<div class="bf">${back ? `<button type="button" data-n="0">Back</button>` : ""}<button type="button" data-n="close">Close</button></div>` : "";
   if (BUY.cat < 0) el.innerHTML = `<h4>Buy <small>$${money}</small></h4>` + BUYCATS.map((c, i) => row(i + 1, c[0], null, true)).join("") + (TOUCH && me.ib ? "" : `<p>${me.ib ? "B or Esc to close" : "Buying is over for this round"}</p>`) + foot(false);
   else { const items = BUYCATS[BUY.cat][1].filter(it => itemPrice(it) != null);
-    el.innerHTML = `<h4>${esc(BUYCATS[BUY.cat][0])} <small>$${money}</small></h4>` + items.map((it, i) => { const p = itemPrice(it); return row(i + 1, itemName(it), p, me.ib && p <= money); }).join("") + (TOUCH ? foot(true) : `<p>0 back, B or Esc to close</p>`); }
+    el.innerHTML = `<h4>${esc(BUYCATS[BUY.cat][0])} <small>$${money}</small></h4>` + items.map((it, i) => { const p = itemPrice(it); return row(i + 1, itemName(it), GM && GM.m === "range" ? null : p, me.ib && p <= money); }).join("") + (TOUCH ? foot(true) : `<p>0 back, B or Esc to close</p>`); }
 }
 function buyKey(code) {
   if (code === "Escape") return buyMenu(false);
@@ -88,7 +89,7 @@ function syncComp(m) {
   if (!GM || !compLike(GM.m)) { bombObj.visible = false; return; }
   const bp = GM.bp, bd = m.me && m.me.bd;
   if (bp) { bombObj.visible = true; bombObj.position.set(bp[0], bp[1], bp[2]); } else if (bd) { bombObj.visible = true; bombObj.position.set(bd[0], bd[1], bd[2]); } else bombObj.visible = false;
-  bombObj.userData.planted = !!bp;
+  bombObj.userData.planted = !!bp; if (bombObj.visible && !bombObj.userData.hy) bombLook();
   if (m.me && m.me.tmo) TMO = new Map(m.me.tmo);
 }
 let TMO = new Map();
@@ -108,4 +109,14 @@ function tickComp(dt) {
   if (TOUCH) { $("tBuy").hidden = !me.ib; $("tC4").hidden = !me.c4; }
 }
 
+/* the planted or dropped bomb (2026-11-29): the generated C4 once it has loaded (the code box until then), at the box's
+   32 cm length, standing on the ground, its light on top */
+function bombLook() {
+  const m = gunModel("c4", null, true); let n = 0; m.traverse(o => { if (o.isMesh) n++; });
+  if (n > 2) { dispose(m); return; }   // still the code-built one: try again next time
+  for (const c of [...bombObj.children]) if (c !== bombObj.userData.led) { bombObj.remove(c); dispose(c); }
+  let b = new THREE.Box3().setFromObject(m); m.scale.setScalar(.32 / Math.max(.01, b.max.z - b.min.z, b.max.x - b.min.x)); b = new THREE.Box3().setFromObject(m);
+  m.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); bombObj.add(m);
+  bombObj.userData.led.position.set(0, b.max.y - b.min.y + .03, 0); bombObj.userData.hy = true;
+}
 export { PRICE, BUYCATS, BUY, SITES_C, lastMo, moFlash, lastBeep, itemName, itemPrice, buyMenu, relock, drawBuy, buyKey, onTap, LU, setLineups, tickLineups, siteMarks, setSites, bombObj, syncComp, TMO, beep, tickComp };

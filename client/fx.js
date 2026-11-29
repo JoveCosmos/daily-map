@@ -51,7 +51,8 @@ function flyStreaks(pn) {
 /* what a bullet does where it strikes, by calibre: the hole's size, the dust and the sparks */
 const HIT = { p: [.8, 5, .09, 4], r: [1, 6, .1, 5], s: [1.25, 10, .15, 8], awp: [1.5, 14, .18, 10], g: [.55, 3, .07, 2] };
 function impact(h, dir, gun) { const [hs, pn, ps, sn] = HIT[kindOf(gun)]; decal(h, dir, hs); puff(h.point, 0xb8a888, pn, ps); const nrm = h.face.normal.clone(); if (nrm.dot(dir) > 0) nrm.negate(); sparks(h.point, nrm, sn); }
-function decal(h, dir, s = 1) { const d = new THREE.Mesh(decalGeo, decalMat); d.scale.setScalar(s); d.position.copy(h.point); const n = h.face.normal.clone(); if (n.dot(dir) > 0) n.negate(); d.position.addScaledVector(n, .005); d.lookAt(h.point.clone().add(n)); d.rotateZ(Math.random() * Math.PI * 2); scene.add(d); decals.push(d); if (decals.length > 40) scene.remove(decals.shift()); }
+function decal(h, dir, s = 1) { const d = new THREE.Mesh(decalGeo, decalMat); d.scale.setScalar(s); d.position.copy(h.point); const n = h.face.normal.clone(); if (n.dot(dir) > 0) n.negate(); d.position.addScaledVector(n, .005); d.lookAt(h.point.clone().add(n)); d.rotateZ(Math.random() * Math.PI * 2); scene.add(d); decals.push(d); if (decals.length > DECALCAP.n) scene.remove(decals.shift()); }
+const DECALCAP = { n: 40 };   // the holes kept; the range keeps a whole magazine's (and more)
 /* small effects: dust and blood puffs, other players' muzzle flashes */
 const parts = [], dotTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 32; const g = c.getContext("2d"), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
 function puff(pos, color, n = 7, size = .12, up = 1) {
@@ -59,7 +60,31 @@ function puff(pos, color, n = 7, size = .12, up = 1) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color, transparent: true, depthWrite: false, opacity: .8 })); sp.position.copy(pos); sp.scale.setScalar(size * (.6 + Math.random() * .8));
     sp.userData = { v: new THREE.Vector3((Math.random() - .5) * 1.6, Math.random() * 1.4 * up, (Math.random() - .5) * 1.6), life: .45 + Math.random() * .3, age: 0 }; scene.add(sp); parts.push(sp); }
 }
-function flashAt(pos) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xffc070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); sp.position.copy(pos); sp.scale.setScalar(.35); sp.userData = { v: new THREE.Vector3(), life: .05, age: 0, flash: true }; scene.add(sp); parts.push(sp); }
+/* muzzle flash shapes (2026-11-29, weapons.js visuals.flash.shape): drawn once each on a canvas. star4: four long hard
+   spikes (the AK's open muzzle); star5: five thinner prongs (a rifle's flash hider); round: a pistol's ball; burst: a
+   big ragged ball (shotguns, the Deagle); cone: a wide bloom with short spikes (the AWP seen from behind); puff: the
+   grey breath of a silenced shot */
+const FLASHTEX = {};
+function flashTex(shape = "round") {
+  if (FLASHTEX[shape]) return FLASHTEX[shape];
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d"), m = 64;
+  const core = (r, a) => { const gr = g.createRadialGradient(m, m, 0, m, m, r); gr.addColorStop(0, `rgba(255,246,215,${a})`); gr.addColorStop(.35, `rgba(255,190,90,${a * .85})`); gr.addColorStop(1, "rgba(255,110,30,0)"); g.fillStyle = gr; g.beginPath(); g.arc(m, m, r, 0, 7); g.fill(); };
+  const spikes = (n, len, wid, rot = 0, jag = 0) => { for (let i = 0; i < n; i++) { const a = rot + i * Math.PI * 2 / n, L = len * (1 - jag * Math.random()), ca = Math.cos(a), sa = Math.sin(a);
+    const gr = g.createLinearGradient(m, m, m + ca * L, m + sa * L); gr.addColorStop(0, "rgba(255,240,200,.95)"); gr.addColorStop(.5, "rgba(255,170,70,.6)"); gr.addColorStop(1, "rgba(255,110,30,0)");
+    g.fillStyle = gr; g.beginPath(); g.moveTo(m - sa * wid, m + ca * wid); g.lineTo(m + ca * L, m + sa * L); g.lineTo(m + sa * wid, m - ca * wid); g.closePath(); g.fill(); } };
+  g.globalCompositeOperation = "lighter";
+  if (shape === "star4") { spikes(4, 62, 9, Math.PI / 4); core(30, 1); }
+  else if (shape === "star5") { spikes(5, 52, 6, -Math.PI / 2); core(26, 1); }
+  else if (shape === "burst") { spikes(11, 60, 8, 0, .45); core(40, 1); }
+  else if (shape === "cone") { core(58, .9); spikes(6, 64, 7, 0, .3); core(28, 1); }
+  else if (shape === "puff") { g.globalCompositeOperation = "source-over"; const gr = g.createRadialGradient(m, m, 0, m, m, 50); gr.addColorStop(0, "rgba(235,232,225,.55)"); gr.addColorStop(1, "rgba(200,198,192,0)"); g.fillStyle = gr; g.beginPath(); g.arc(m, m, 50, 0, 7); g.fill(); }
+  else core(56, 1);
+  return FLASHTEX[shape] = new THREE.CanvasTexture(c);
+}
+function flashAt(pos, F = null) {   // another player's flash: their gun's shape and size, or the silenced puff
+  const shape = F ? F.shape : "round", puffy = shape === "puff";
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex(shape), color: puffy ? 0xffffff : 0xffd8a0, blending: puffy ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  sp.position.copy(pos); sp.scale.setScalar(.4 * (F ? F.size : 1)); sp.material.rotation = Math.random() * 6; sp.userData = { v: new THREE.Vector3(), life: F ? Math.max(.03, F.life) : .05, age: 0, flash: true }; scene.add(sp); parts.push(sp); }
 /* sparks where a bullet strikes (2026-11-16): hot points thrown off the surface, falling fast and burning out */
 let sparkN = 0;
 function sparks(pos, normal, n = 6) { sparkN += n; for (let i = 0; i < n && parts.length < 200; i++) {
@@ -130,4 +155,4 @@ const muzzleLight = TOUCH ? null : new THREE.PointLight(0xffb45a, 0, 7, 2); if (
 function tickParts(dt) { for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i], u = p.userData; u.age += dt; if (u.age > u.life) { scene.remove(p); p.material.dispose(); parts.splice(i, 1); continue; }
   if (u.spark) { u.v.y -= 9.8 * dt; p.position.addScaledVector(u.v, dt); p.material.opacity = 1 - u.age / u.life; continue; }
   if (!u.flash) { u.v.y -= 2.5 * dt; p.position.addScaledVector(u.v, dt); p.material.opacity = .8 * (1 - u.age / u.life); p.scale.multiplyScalar(1 + dt * 1.5); } } }
-export { tracers, decals, holeTex, decalGeo, decalMat, streaks, streakGeo, streakTex, streakMat, tracer, tracerHeavy, _sx, _sy, _sz, _sm, flyStreaks, decal, parts, dotTex, puff, flashAt, sparkN, sparks, shells, CASES, CAL, caseMesh, impact, ejectShell, ejectOther, tickShells, brassTick, muzzleLight, tickParts };
+export { DECALCAP, flashTex, tracers, decals, holeTex, decalGeo, decalMat, streaks, streakGeo, streakTex, streakMat, tracer, tracerHeavy, _sx, _sy, _sz, _sm, flyStreaks, decal, parts, dotTex, puff, flashAt, sparkN, sparks, shells, CASES, CAL, caseMesh, impact, ejectShell, ejectOther, tickShells, brassTick, muzzleLight, tickParts };

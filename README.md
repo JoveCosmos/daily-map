@@ -21,13 +21,20 @@ the menu for modes).
   chest, stomach, arm and leg zones, CS armour and helmets, burst fire on the Glock and FAMAS.
   Each gun handles in its own way (spray recovery, how the view settles, the gun's kick, climb, twist and flash), and
   the drawn guns have their own recorded shots: a deep, barking AK, a lean, cracking M4, a suppressed USP-S.
+  Every gun is one data record (`weapons.js`): ballistics, spread, recoil, feel, sound and look. Reloads can be
+  cancelled as in CS (the magazine counts when it seats), a landing costs accuracy, taps recover faster than sprays,
+  right click screws a silencer on the M4A4 (and off the USP-S and M4A1-S): quieter, no tracer, steadier, less reach.
+  Each gun has its own muzzle flash, tracers every few rounds, and a Web Audio synthesizer can make every shot.
 - **Grenades:** HE, flashbang, smoke, molotov and decoy, thrown, lobbed or bounced with real physics. Smoke blocks sight
   (for bots and for what the server sends), fire burns for 7 seconds and smoke puts it out.
 - **Modes:** Deathmatch (the public room on today's map, or your own), Competitive (CS's short match with money, a buy
   menu, two bomb sites placed on every map automatically, the C4 planted and defused, round pay, halftime, spectating
   teammates after death, and votes), Wingman (2 v 2 on one site), Retakes (the bomb already down: hold the site or retake
   it), Gun Game (every kill hands you the next gun) and a daily challenge (8 kills against bots, fastest time wins, share
-  your result). Each starts from its card in the menu, set up in one popup: your side, bots, their skill, freeze time.
+  your result), and a shooting range: every gun free, targets at 5 to 50 m that never shoot back, your accuracy,
+  headshots, damage by zone and time to kill on screen, a reaction drill, the gun's spray pattern on a wall, a sound
+  test, and every model laid out on a table (open it holding one gun with `?range=ak`). Each starts from its card in
+  the menu, set up in one popup: your side, bots, their skill, freeze time.
   In the round modes everything is bought or taken from the dead, as in CS; the map's pickups (guns, armour, health,
   ammunition) belong to the respawn modes.
 - **Watching it back:** a killcam through your killer's eyes, the round's best play replayed for everyone, damage numbers
@@ -109,8 +116,9 @@ keep multiplayer correct, and traps already hit.
 
 ```
 index.html, game.js     the page and the client (rendering, input, prediction, HUD, menu)
-client/*.js             the client's parts: core (renderer, scene), audio, fx, talk, comp, radar, nades, viewmodel, killcam
+client/*.js             the client's parts: core (renderer, scene), audio, fx, talk, comp, radar, nades, viewmodel, killcam, range
 sim.js                  the simulation shared by client and server (movement, collision, weapons, navigation)
+weapons.js              every weapon's numbers, one profile each (ballistics, spread, recoil, feel, audio, visuals)
 models.js               player and weapon models
 server/server.js        the authoritative game server (rooms, modes, bots, grenades, lag compensation, static files)
 server/*test.mjs        tests: netcode (nettest), weapons and movement (feeltest), grenades (nadetest), Competitive (comptest)

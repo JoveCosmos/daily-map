@@ -2,7 +2,7 @@
    falloff, the stomach zone, wallbangs, and that a client replaying from the server's state lands where the server
    does (prediction stays exact with the new state). Prints one line per check and exits 1 on any failure. */
 import * as THREE from "three";
-import { World, standinParts, newPlayer, move, weapon, inaccuracy, hitBox, damageFor, penetrate, copyPlayer, armour, equip, throwFrom, nadeStep, NADES, WEAPONS, DT, DEG, U, C } from "../sim.js";
+import { World, standinParts, newPlayer, move, weapon, inaccuracy, hitBox, damageFor, penetrate, copyPlayer, armour, equip, throwFrom, nadeStep, NADES, WEAPONS, silOn, DT, DEG, U, C } from "../sim.js";
 
 let fails = 0;
 const check = (name, ok, info) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${info ? "  (" + info + ")" : ""}`); if (!ok) fails++; };
@@ -205,4 +205,39 @@ const grounded = () => { const s = newPlayer(); s.pos.set(5, 0, 15); for (let i 
     const a = newPlayer(); equip(a, "ak"); for (let i = 0; i < 10; i++) move(ramps, a, cmd()); const b = copyPlayer(newPlayer(), a); let worst = 0;
     for (let i = 0; i < 200; i++) { const c = cmd({ f: 1, s: i % 40 < 20 ? 1 : 0, jump: i % 50 === 0, yaw: i * .004 }); move(ramps, a, c); if (i % 7 === 0) copyPlayer(b, a); else move(ramps, b, c); worst = Math.max(worst, a.pos.distanceTo(b.pos)); }
     check("a replay from any tick lands where the original did (prediction stays exact)", worst < 1e-9, `${worst.toExponential(1)} m`); } }
+// the weapon profiles (2026-11-29): reload phases and cancel, the silencer, landing spread, tap and spray recovery, headshots
+{ const s = grounded(); equip(s, "ak"); s.mag = 5; let t = 10; const R0 = WEAPONS.ak.reload, P = WEAPONS.ak.phases;
+  weapon(s, cmd({ reload: true }), t, 0); const end = s.reloadAt, upTo = f => { while (t < end - R0 + R0 * f) weapon(s, cmd(), t += DT, 0); };
+  upTo(P.in - .05); const before = s.mag; upTo(P.in + .02); const seated = s.mag, blocked = !weapon(s, cmd({ fire: true }), t += DT, 1);
+  check("a reload's magazine counts when it seats, the gun fires when the bolt is home", before === 5 && seated === 30 && blocked && s.reloadAt > 0, `${before} -> ${seated} at ${Math.round(P.in * 100)}% of ${R0} s`);
+  weapon(s, cmd({ slot: "s" }), t += DT, 0);
+  check("switching after the magazine seats keeps it (CS's reload cancel)", s.reloadAt === 0 && s.pa[0] === 30, `primary holds ${s.pa[0]} + ${s.pa[1]}`);
+  const s2 = grounded(); equip(s2, "ak"); s2.mag = 5; let t2 = 10; weapon(s2, cmd({ reload: true }), t2, 0); for (let i = 0; i < 20; i++) weapon(s2, cmd(), t2 += DT, 0);
+  weapon(s2, cmd({ slot: "s" }), t2 += DT, 0);
+  check("switching before it seats keeps the old magazine", s2.pa[0] === 5 && s2.pa[1] === 90, `primary ${s2.pa[0]} + ${s2.pa[1]}`); }
+{ const make = id => { const x = grounded(); equip(x, id); return x; };
+  check("the Maverick comes without its silencer, the USP-S and M4A1-S with", !silOn(make("m4")) && silOn(make("usp")) && silOn(make("m4a1s")));
+  const s = make("m4"); let t = 10, during = 0; weapon(s, cmd({ zoom: true }), t += DT, 0); const until = s.silAt;
+  while (t < until - DT) if (weapon(s, cmd({ fire: true, zoom: true }), t += DT, 0)) during++;
+  for (let i = 0; i < 4; i++) weapon(s, cmd(), t += DT, 0);
+  check("right click screws the silencer on in its time, no shot meanwhile", silOn(s) && during === 0 && Math.abs(until - (10 + DT) - WEAPONS.m4.silencer.attach) < 1e-9, `${WEAPONS.m4.silencer.attach} s`);
+  let sh = null; for (let i = 0; i < 40 && !sh; i++) sh = weapon(s, cmd({ fire: true }), t += DT, i);
+  check("a silenced shot is marked (no tracer, muffled sound, its own falloff)", !!sh && sh.sil === true);
+  const d0 = damageFor(WEAPONS.m4, "body", 40, false), d1 = damageFor(WEAPONS.m4, "body", 40, true);
+  check("the Maverick's silencer costs damage at range", d1 < d0, `${d0.toFixed(1)} -> ${d1.toFixed(1)} at 40 m`);
+  const on = make("m4"); on.pflip = "m4"; const r = inaccuracy(on) / inaccuracy(make("m4"));
+  check("the silencer steadies the Maverick at rest", Math.abs(r - WEAPONS.m4.silencer.spread) < 1e-9, `x${r.toFixed(2)}`);
+  const s3 = make("m4"); let t3 = 10; weapon(s3, cmd({ zoom: true }), t3 += DT, 0); for (let i = 0; i < 30; i++) weapon(s3, cmd(), t3 += DT, 0);
+  weapon(s3, cmd({ slot: "s" }), t3 += DT, 0); weapon(s3, cmd({ slot: "p" }), t3 += DT, 0); for (let i = 0; i < 200; i++) weapon(s3, cmd(), t3 += DT, 0);
+  check("switching away half way leaves the silencer as it was", !silOn(s3) && s3.silAt === 0); }
+{ const s = grounded(); equip(s, "ak"); s.acc = 0; move(W, s, cmd({ jump: true })); for (let i = 0; i < 200 && !s.onGround; i++) move(W, s, cmd());
+  check("a landing adds the gun's landing spread", s.acc > WEAPONS.ak.land * .7 && s.acc < WEAPONS.ak.land * 1.6, `${s.acc.toFixed(2)} deg (the AK's land ${WEAPONS.ak.land})`); }
+{ const settle = n => { const s = grounded(); equip(s, "ak"); let t = 10, k = 0; for (let i = 0; i < 400 && k < n; i++) if (weapon(s, cmd({ fire: true }), t += DT, i)) k++;
+    let q = 0; while (s.spray > 0 && q < 600) { weapon(s, cmd(), t += DT, 0); q++; } return q * DT; };
+  const tap = settle(3), spray = settle(30);
+  check("a tap settles on recoverTap, a full spray on recoverSpray", tap < .3 && spray > .5 && spray < .8, `3 shots ${tap.toFixed(2)} s, 30 shots ${spray.toFixed(2)} s`); }
+{ const helm = () => ({ armor: 100, helmet: true }), akH = d => armour(helm(), WEAPONS.ak, "head", damageFor(WEAPONS.ak, "head", d));
+  check("the AK kills with one headshot through a helmet, near and at 100 m", akH(0) >= 100 && akH(100) >= 100, `${akH(0)} at the muzzle, ${akH(100)} at 100 m`);
+  const v = helm(), h = armour(v, WEAPONS.m4, "head", damageFor(WEAPONS.m4, "head", 5)), b = armour(v, WEAPONS.m4, "body", damageFor(WEAPONS.m4, "body", 5));
+  check("the Maverick needs a head and a body shot through a helmet", h < 100 && h + b >= 100, `${h} + ${b}`); }
 console.log(fails ? `${fails} FAILED` : "all passed"); process.exit(fails ? 1 : 0);

@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { PROFILES, flatten, P_AK } from "./weapons.js";
 
 export const U = 0.0254, DEG = Math.PI / 180;
 export const TICK = 64, DT = 1 / TICK;
@@ -12,109 +13,15 @@ export const C = {
   friction: 5.2, stopspeed: 100 * U, gravity: 800 * U, jump: 301.993 * U,
   radius: 16 * U, stand: 72 * U, crouch: 54 * U, eyeStand: 64 * U, eyeCrouch: 46 * U
 };
-export const SPRAY = [[0,0],[.05,.3],[0,.8],[-.1,1.5],[.05,2.4],[.2,3.4],[.1,4.4],[-.15,5.2],[-.35,5.8],[-.2,6.2],
-  [-.9,6.4],[-1.7,6.55],[-2.3,6.6],[-2.5,6.7],[-2.1,6.8],[-1.2,6.85],[0,6.9],[1.1,7.0],[2.0,7.05],[2.7,7.1],[2.9,7.15],
-  [2.4,7.2],[1.3,7.3],[.1,7.35],[-1.0,7.4],[-1.9,7.45],[-2.2,7.5],[-1.6,7.55],[-.6,7.6],[.4,7.65]];
-/* hand-made patterns (2026-11-23). AK: first 4 shots tight (a tap burst stays on the head), a hard straight climb to
-   shot 10, then uneven sweeps left, right, left, each a different length. M4: lower climb, swings right first, slower
-   and narrower sweeps. Each rifle its own pattern (gun feel pass, 2026-11-14): the AUG is the tightest, a low climb and a small weave. Degrees of view kick per shot */
-const SPRAY_M4 = [[0,0],[0,.25],[.05,.65],[0,1.2],[-.05,1.85],[0,2.6],[.1,3.3],[.15,3.9],[.25,4.35],[.5,4.7],[.9,4.95],
-  [1.3,5.1],[1.5,5.2],[1.4,5.3],[1.0,5.35],[.4,5.4],[-.3,5.45],[-.9,5.5],[-1.3,5.55],[-1.4,5.6],[-1.2,5.65],[-.7,5.7],
-  [-.1,5.75],[.5,5.8],[1.0,5.85],[1.2,5.9],[1.0,5.95],[.5,6.0],[-.1,6.05],[-.6,6.1]];
-const SPRAY_AUG = [[0,0],[0,.35],[-.05,.85],[-.1,1.45],[-.2,2.05],[-.3,2.6],[-.35,3.05],[-.3,3.4],[-.1,3.65],[.2,3.85],[.5,4.0],
-  [.75,4.1],[.85,4.2],[.7,4.25],[.35,4.3],[-.1,4.35],[-.5,4.4],[-.8,4.45],[-.85,4.5],[-.6,4.55],[-.2,4.6],[.25,4.65],[.6,4.7],
-  [.8,4.75],[.7,4.8],[.35,4.85],[-.05,4.9],[-.4,4.95],[-.6,5.0],[-.5,5.05]];
-/* small kick patterns for pistols and SMGs (degrees of view kick per shot, like the rifles') */
-const P_GLOCK = [[0,0],[0,.7],[.1,1.3],[-.1,1.8],[.15,2.2],[-.1,2.5],[.1,2.7]];
-const P_USP = [[0,0],[0,.8],[-.1,1.5],[.1,2.1],[-.1,2.6],[.1,3.0]];
-const P_DEAGLE = [[0,0],[0,2.2],[.3,4.0],[-.3,5.4],[.3,6.4]];
-const P_MP9 = [[0,0],[0,.35],[.05,.8],[.1,1.3],[0,1.8],[-.15,2.25],[-.3,2.6],[-.2,2.9],[.1,3.1],[.4,3.25],[.6,3.35],[.5,3.45],[.2,3.5],
-  [-.2,3.55],[-.5,3.6],[-.6,3.65],[-.4,3.7],[0,3.75],[.4,3.8],[.6,3.85],[.5,3.9],[.1,3.95],[-.3,4.0],[-.5,4.05],[-.4,4.1],[0,4.15],[.3,4.2],
-  [.5,4.25],[.4,4.3],[.1,4.35]];
-const P_MAC10 = P_MP9.map(([x, y]) => [-x * 1.3, y * 1.1]);
-/* the rest of the arsenal's kicks (2026-11-14): each scaled from the closest gun above - CS's own pattern data is not
-   at hand, so these keep each gun's character (how high, how wide, which way first), not its exact shape */
-const sc = (P, kx, ky) => P.map(([x, y]) => [x * kx, y * ky]);
-const P_P250 = sc(P_GLOCK, 1.1, 1.25), P_57 = sc(P_USP, -.9, 1.05), P_TEC9 = sc(P_GLOCK, -1.2, 1.15), P_CZ = sc(P_GLOCK, 1.4, 1.35);
-const P_MP7 = sc(P_MP9, .85, .95), P_UMP = sc(P_MP9, -1.15, 1.25), P_P90 = sc(P_MP9, .9, 1.05);
-const P_GALIL = sc(SPRAY, -.85, .9), P_FAMAS = sc(SPRAY_M4, .9, .85), P_M4S = sc(SPRAY_M4, .7, .78), P_SG = sc(SPRAY_AUG, -1.1, 1.1);
-const P_NEGEV = [[0,0],[0,.9],[.3,1.9],[-.2,2.9],[.5,3.8],[-.4,4.4],[.3,4.7],[-.2,4.6],[.1,4.2],[0,3.6],[.1,3.0],[-.1,2.5],[.05,2.1],[0,1.9]];   // wild, then a tight line
-/* the weapons, CS:GO's numbers (armour pass, 2026-11-14): dmg = base damage, times the hit zone (HG) and CS's range
-   falloff (range, per 500 units), then armour (ap = CS's armour ratio; see armour() below). speed in Source units a
-   second; inaccuracy in degrees (base standing/crouched, added at full run, added in the air); zoom as field-of-view
-   multipliers. Gun feel: fire = spread each shot adds, tau = seconds it takes to fade, accMax its cap; pen = the thickest
-   wall in metres a bullet passes; tag = how much a hit slows the one it hits. auto: false = one shot a click (pistols);
-   pellets/pcone = a shotgun's pellets and their cone; shell = a shotgun reloads one shell at a time. Slots: p primary,
-   s secondary (pistol), k knife, g grenade */
+/* the weapons (2026-11-29): every number lives in weapons.js, one profile per gun in five parts (ballistics, spread,
+   recoil, feel, audio and visuals, and an optional silencer); this is its flat view with the short keys the simulation
+   uses: dmg base damage x the hit zone (HG, the head x hs) x CS's falloff (range a 500 units) then armour (ap = CS's
+   armour ratio, see armour()); rate seconds a shot; base [standing, crouched] / move (full run) / air / land spread in
+   degrees; fire / accMax / tau the spray's own spread; spray the pattern; rec / recTap seconds a spray / a tap takes to
+   settle; phases the reload's magazine out / in / bolt as shares of reload; silencer what right click screws on */
+export const SPRAY = P_AK;
 export const HG = { head: 4, body: 1, stomach: 1.25, arm: 1, leg: .75 };
-/* reloads are CS's own times again (audit 2026-11-23; shortened to AK 2.0, M4 2.2, AWP 2.6 on 2026-10-28): the reload is the
-   window a duel is won in. Hands and sounds follow the time, they are keyed as shares of it */
-export const WEAPONS = {
-  knife:  { name: "Knife", slot: "k", melee: true, range: 1.7, rate: .4, speed: 250, deploy: .4, ap: 1.7, tag: .3, dmg: { head: 55, body: 40, stomach: 40, leg: 30 } },
-  glock:  { name: "Glock-18", slot: "s", auto: false, burst: true, burstDelay: .5, rate: .15, mag: 20, res: 120, speed: 240, deploy: .55, reload: 2.27, spray: P_GLOCK, base: [.42, .3], move: 2, air: 4, fire: .9, tau: .2, accMax: 3, dmg: 30, ap: .94, range: .85, pen: .15, tag: .4 },
-  usp:    { name: "USP-S", slot: "s", auto: false, quiet: true, rate: .17, mag: 12, res: 24, speed: 240, deploy: .55, reload: 2.17, spray: P_USP, base: [.3, .2], move: 2.2, air: 4, fire: 1.0, tau: .22, accMax: 3, dmg: 35, ap: 1.01, range: .91, pen: .18, tag: .4 },
-  deagle: { name: "Desert Eagle", slot: "s", auto: false, rate: .225, mag: 7, res: 35, speed: 230, deploy: .7, reload: 2.2, spray: P_DEAGLE, base: [.5, .35], move: 5, air: 7, fire: 2.4, tau: .4, accMax: 5, dmg: 63, ap: 1.864, range: .81, pen: .25, tag: .6 },
-  mp9:    { name: "MP9", slot: "p", rate: .07, mag: 30, res: 120, speed: 240, deploy: .8, reload: 2.13, spray: P_MP9, base: [.55, .4], move: 1.6, air: 6, fire: .5, tau: .1, accMax: 2.2, dmg: 26, ap: 1.2, range: .87, pen: .12, tag: .4 },
-  mac10:  { name: "MAC-10", slot: "p", rate: .075, mag: 30, res: 100, speed: 240, deploy: .8, reload: 2.6, spray: P_MAC10, base: [.65, .45], move: 1.8, air: 6, fire: .55, tau: .1, accMax: 2.4, dmg: 29, ap: 1.15, range: .8, pen: .12, tag: .4 },
-  nova:   { name: "Nova", slot: "p", rate: .88, mag: 8, res: 32, speed: 220, deploy: .9, reload: .5, shell: .5, kick: 3, base: [.8, .6], move: 2, air: 6, pellets: 9, pcone: 3.6, dmg: 26, ap: 1.0, range: .7, pen: .1, tag: .5 },
-  p250:   { name: "P250", slot: "s", auto: false, rate: .15, mag: 13, res: 26, speed: 240, deploy: .55, reload: 2.2, spray: P_P250, base: [.45, .32], move: 2.2, air: 4, fire: 1.1, tau: .22, accMax: 3.4, dmg: 38, ap: 1.28, range: .9, pen: .18, tag: .45 },
-  fiveseven: { name: "Five-SeveN", slot: "s", auto: false, rate: .15, mag: 20, res: 100, speed: 240, deploy: .55, reload: 2.2, spray: P_57, base: [.38, .26], move: 2, air: 4, fire: 1.0, tau: .2, accMax: 3.2, dmg: 32, ap: 1.823, range: .81, pen: .22, tag: .45 },
-  tec9:   { name: "Tec-9", slot: "s", auto: false, rate: .12, mag: 18, res: 90, speed: 240, deploy: .55, reload: 2.5, spray: P_TEC9, base: [.55, .4], move: 1.6, air: 4, fire: 1.1, tau: .18, accMax: 3.6, dmg: 33, ap: 1.812, range: .81, pen: .22, tag: .45 },
-  cz75:   { name: "CZ75-Auto", slot: "s", rate: .1, mag: 12, res: 12, speed: 240, deploy: .55, reload: 2.7, spray: P_CZ, base: [.55, .4], move: 2.4, air: 5, fire: 1.0, tau: .16, accMax: 3.8, dmg: 31, ap: 1.553, range: .85, pen: .2, tag: .45 },
-  mp7:    { name: "MP7", slot: "p", rate: .08, mag: 30, res: 120, speed: 220, deploy: .8, reload: 2.4, spray: P_MP7, base: [.5, .36], move: 1.8, air: 6, fire: .5, tau: .1, accMax: 2.3, dmg: 29, ap: 1.25, range: .85, pen: .13, tag: .45 },
-  ump:    { name: "UMP-45", slot: "p", rate: .09, mag: 25, res: 100, speed: 230, deploy: .8, reload: 2.6, spray: P_UMP, base: [.6, .42], move: 2, air: 6, fire: .6, tau: .11, accMax: 2.6, dmg: 35, ap: 1.3, range: .75, pen: .14, tag: .5 },
-  p90:    { name: "P90", slot: "p", rate: .07, mag: 50, res: 100, speed: 230, deploy: .8, reload: 2.9, spray: P_P90, base: [.62, .45], move: 1.5, air: 6, fire: .45, tau: .1, accMax: 2.4, dmg: 26, ap: 1.38, range: .86, pen: .13, tag: .45 },
-  galil:  { name: "Galil AR", slot: "p", rate: .09, mag: 35, res: 90, speed: 215, deploy: .9, reload: 2.4, spray: P_GALIL, base: [.45, .3], move: 5.5, air: 9, fire: 1.1, tau: .15, accMax: 3, dmg: 30, ap: 1.55, range: .98, pen: .28, tag: .5 },
-  famas:  { name: "FAMAS", slot: "p", rate: .09, mag: 25, res: 90, speed: 220, deploy: .9, reload: 3.0, spray: P_FAMAS, base: [.42, .28], move: 5, air: 9, fire: 1.0, tau: .14, accMax: 2.8, burst: true, burstDelay: .35, dmg: 30, ap: 1.4, range: .96, pen: .26, tag: .5 },
-  m4a1s:  { name: "M4A1-S", slot: "p", quiet: true, rate: .1, mag: 20, res: 80, speed: 225, deploy: .9, reload: 3.0, spray: P_M4S, base: [.28, .18], move: 5, air: 9, fire: .85, tau: .13, accMax: 2.2, dmg: 38, ap: 1.4, range: .99, pen: .25, tag: .5 },
-  sg553:  { name: "SG 553", slot: "p", rate: .09, mag: 30, res: 90, speed: 210, deploy: .9, reload: 2.8, spray: P_SG, base: [.4, .25], scoped: .12, zoom: [1, .5], zoomSpeed: 150, move: 5, air: 9, fire: .95, tau: .14, accMax: 2.6, dmg: 30, ap: 2.0, range: .98, pen: .3, tag: .5 },
-  ssg08:  { name: "SSG 08", slot: "p", rate: 1.25, mag: 10, res: 90, speed: 230, deploy: 1.1, reload: 3.7, base: [3, 3], scoped: .03, zoom: [1, .4, .15], zoomSpeed: 230, move: 6, air: 3, unzoom: true, kick: 1.6, dmg: 88, ap: 1.7, range: .98, pen: .45, tag: .55 },
-  xm1014: { name: "XM1014", slot: "p", rate: .35, mag: 7, res: 32, speed: 215, deploy: .9, reload: .35, shell: .35, kick: 2.4, base: [.8, .6], move: 2, air: 6, pellets: 6, pcone: 4.2, dmg: 20, ap: 1.6, range: .7, pen: .1, tag: .5 },
-  negev:  { name: "Negev", slot: "p", rate: .075, mag: 150, res: 300, speed: 150, deploy: 1.1, reload: 5.7, spray: P_NEGEV, base: [.9, .6], move: 4, air: 9, fire: .7, tau: .2, accMax: 4, dmg: 35, ap: 1.42, range: .97, pen: .28, tag: .55 },
-  zeus:   { name: "Zeus x27", slot: "k", auto: false, rate: .5, mag: 1, res: 0, speed: 245, deploy: .9, reload: 99, base: [.2, .2], move: 1, air: 2, reach: 4.65, dmg: 500, ap: 2, pen: 0, tag: .6 },
-  ak:     { name: "AK-47", slot: "p", rate: .1, mag: 30, res: 90, speed: 215, deploy: .9, reload: 2.43, spray: SPRAY, base: [.38, .22], move: 5.5, air: 9, fire: 1.2, tau: .15, accMax: 3, dmg: 36, ap: 1.55, range: .98, pen: .3, tag: .55 },
-  m4:     { name: "M4A4", slot: "p", rate: .09, mag: 30, res: 90, speed: 225, deploy: .9, reload: 3.07, spray: SPRAY_M4, base: [.32, .2], move: 5, air: 9, fire: .95, tau: .13, accMax: 2.4, dmg: 33, ap: 1.4, range: .97, pen: .25, tag: .5 },
-  aug:    { name: "AUG", slot: "p", rate: .09, mag: 30, res: 90, speed: 220, deploy: .9, reload: 2.4, spray: SPRAY_AUG, base: [.4, .25], scoped: .12, zoom: [1, .5], zoomSpeed: 150, move: 5, air: 9, fire: .9, tau: .14, accMax: 2.4, dmg: 28, ap: 1.8, range: .98, pen: .28, tag: .5 },
-  awp:    { name: "AWP", slot: "p", rate: 1.46, mag: 10, res: 30, speed: 200, deploy: 1.15, reload: 3.67, base: [8, 8], scoped: .05, zoom: [1, .27, .11], zoomSpeed: 100, move: 12, air: 18, unzoom: true, kick: 2.2, dmg: 115, ap: 1.95, range: .99, pen: .6, tag: .6 },
-  he:      { name: "HE grenade", slot: "g", nade: true, speed: 245, deploy: .5, dmg: 98, ap: 1.15, radius: 8.9 },
-  flash:   { name: "Flashbang", slot: "g", nade: true, speed: 245, deploy: .5 },
-  smoke:   { name: "Smoke", slot: "g", nade: true, speed: 245, deploy: .5 },
-  molotov: { name: "Molotov", slot: "g", nade: true, speed: 245, deploy: .5, ap: 1 },
-  decoy:   { name: "Decoy", slot: "g", nade: true, speed: 245, deploy: .5 },
-  c4:      { name: "C4", slot: "c", c4: true, speed: 250, deploy: .4 }     // Competitive's bomb (2026-11-14): planted by the server, not fired
-};
-/* handling, gun by gun (2026-11-23; was one feel for every gun): rec = seconds after the trigger is let go for a full
-   spray to reset (CS's recovery time: the AK's 7.62 kick is slow to settle, the M4 quicker, SMGs and small pistols
-   quickest, the Deagle slow); pr = how fast the view punch settles (per second, higher = snappier). Client only: vk = how
-   far the gun drives back into the hand, vkr = how fast it comes back, rise = the muzzle's climb (rad at full kick), roll
-   = its twist, fl = the flash's life (s). The guns we draw are tuned one by one; the rest take their class's feel */
-const FEEL = {
-  ak:     { rec: .46, pr: 7,  vk: 1.6, vkr: 10, rise: .11, roll: .05,  fl: .055 },   // heavy, slow thump, climbs and twists
-  m4:     { rec: .38, pr: 10, vk: 1.0, vkr: 15, rise: .06, roll: -.025, fl: .045 },   // flat, quick, buzzy
-  m4a1s:  { rec: .36, pr: 11, vk: .8,  vkr: 16, rise: .05, roll: -.02, fl: .02 },
-  aug:    { rec: .4,  pr: 10, vk: .9,  vkr: 14, rise: .05, roll: .02,  fl: .04 },
-  galil:  { rec: .44, pr: 8,  vk: 1.3, vkr: 12, rise: .09, roll: .04,  fl: .05 },
-  famas:  { rec: .38, pr: 10, vk: 1.0, vkr: 15, rise: .06, roll: -.03, fl: .045 },
-  sg553:  { rec: .42, pr: 9,  vk: 1.1, vkr: 13, rise: .07, roll: .03,  fl: .05 },
-  negev:  { rec: .6,  pr: 6,  vk: 1.2, vkr: 12, rise: .07, roll: .06,  fl: .055 },
-  mp9:    { rec: .28, pr: 13, vk: .6,  vkr: 19, rise: .035, roll: .02, fl: .035 },  // light, rattly, settles at once
-  mac10:  { rec: .3,  pr: 12, vk: .7,  vkr: 18, rise: .045, roll: -.04, fl: .04 },
-  mp7:    { rec: .28, pr: 13, vk: .6,  vkr: 19, rise: .035, roll: .02, fl: .035 },
-  ump:    { rec: .34, pr: 10, vk: .9,  vkr: 15, rise: .055, roll: -.03, fl: .045 },
-  p90:    { rec: .3,  pr: 12, vk: .6,  vkr: 18, rise: .035, roll: .02, fl: .035 },
-  glock:  { rec: .28, pr: 14, vk: .8,  vkr: 17, rise: .1,  roll: .03,  fl: .035 },   // snappy, little flip
-  usp:    { rec: .3,  pr: 13, vk: .7,  vkr: 15, rise: .09, roll: .02,  fl: .012 },   // soft push, almost no flash
-  p250:   { rec: .32, pr: 12, vk: 1.0, vkr: 15, rise: .12, roll: .03,  fl: .04 },
-  fiveseven: { rec: .3, pr: 13, vk: .8, vkr: 16, rise: .1, roll: -.02, fl: .035 },
-  tec9:   { rec: .3,  pr: 12, vk: .9,  vkr: 16, rise: .11, roll: -.04, fl: .04 },
-  cz75:   { rec: .32, pr: 12, vk: .8,  vkr: 17, rise: .08, roll: .03,  fl: .04 },
-  deagle: { rec: .55, pr: 6,  vk: 3.0, vkr: 7,  rise: .32, roll: .08,  fl: .07 },    // big flip, slow to come down
-  nova:   { rec: .5,  pr: 6,  vk: 2.8, vkr: 7,  rise: .2,  roll: .04,  fl: .08 },
-  xm1014: { rec: .45, pr: 7,  vk: 2.2, vkr: 9,  rise: .14, roll: .05,  fl: .07 },
-  ssg08:  { rec: .8,  pr: 7,  vk: 2.2, vkr: 10, rise: .16, roll: .03,  fl: .06 },
-  awp:    { rec: 1,   pr: 5,  vk: 4,   vkr: 9,  rise: .28, roll: .05,  fl: .09 },
-  zeus:   { rec: .5,  pr: 8,  vk: .6,  vkr: 12, rise: .05, roll: 0,    fl: .02 } };
-for (const [w, f] of Object.entries(FEEL)) Object.assign(WEAPONS[w], f);
+export const WEAPONS = flatten(PROFILES);
 export const NADES = ["he", "flash", "smoke", "molotov", "decoy"];
 /* guns switched off for now (operator 2026-11-23: one mode, perfect each gun alone): those without a real model yet.
    Their code and numbers stay; nothing hands them out (no pickup, no buy, no bot, no ladder) while they are in here */
@@ -124,9 +31,19 @@ export const DMG = { head: 36 * 4, body: 36, leg: 27 }, FIRE_INTERVAL = .1, RELO
 export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 /* what a hit does before armour: the gun's base damage times the hit zone, less CS's range falloff over the distance in
    metres. The knife has its own table and no falloff */
-export function damageFor(W0, part, dist) {
+export function damageFor(W0, part, dist, sil = false) {
   if (typeof W0.dmg === "object") return W0.dmg[part] ?? W0.dmg.body;
-  return W0.dmg * (HG[part] ?? 1) * Math.pow(W0.range || 1, dist / U / 500);
+  return W0.dmg * (part === "head" ? W0.hs ?? HG.head : HG[part] ?? 1) * Math.pow(rangeOf(W0, sil) || 1, dist / U / 500);
+}
+/* the falloff a shot had: a silencer changes it while on (weapons.js silencer.rangeMod) */
+export const rangeOf = (W0, sil) => sil && W0.silencer ? W0.silencer.rangeMod : W0.range;
+/* a silencer (2026-11-29): each gun that has one starts in its profile's state (the USP-S and M4A1-S on, the Maverick off);
+   pflip / sflip name the primary / pistol whose silencer was turned the other way, so a newly given gun of another kind
+   is back to its default without anyone resetting it */
+export function silOn(s) {
+  const W0 = WEAPONS[s.w]; if (!W0 || !W0.silencer) return false;
+  const flip = s.w === s.prim ? s.pflip : s.w === s.sec ? s.sflip : "";
+  return !!W0.silencer.on !== (flip === s.w);
 }
 /* CS's armour, exactly: armour covers the chest, stomach and arms, and the head only with a helmet; never the legs. On
    a covered hit, health takes dmg x (armour ratio / 2) and the armour loses half of what it stopped; if the armour runs
@@ -166,6 +83,30 @@ export function standinParts() {
   for (const [x, z, s, st] of [[8, 8, 1.3, 1], [9.4, 8.2, 1.3, 1], [8.6, 9.6, 1.3, 2], [-5, -14, 1.3, 1], [-4, 14, 1.3, 2], [14, 3, 1.3, 1], [20, 10, 1.3, 1], [21.4, 10.3, 1.3, 1], [-21, -14, 1.3, 1], [-20.5, 13, 1.3, 2], [4, -3, 1.0, 1]])
     for (let k = 0; k < st; k++) box("wood", x, s / 2 + k * s, z, s, s, s, (x * 7 + z) % 3 * .2);
   for (let x = -20; x <= 20; x += 8) box("stone", x, 2.5, 16, .9, 5, .9);
+  return parts;
+}
+/* the shooting range (2026-11-29): a hall 32 x 96 m; the player's line at z 1.5 facing -z; the middle lane between low
+   walls with posts at 5, 10, 25 and 50 m; on the right a spray wall 10 m out and a corner to peek round at 24 m; the
+   left open for the moving targets; a grenade yard with cover at the far end; behind the line a long table where the
+   page lays out every model. Same parts as the stand-in (stone, floor, wood, dark), so it draws the same way */
+export function rangeParts() {
+  const parts = { stone: [], floor: [], wood: [], dark: [] };
+  const box = (m, x, y, z, sx, sy, sz) => {
+    const g = new THREE.BoxGeometry(sx, sy, sz), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) { const f = Math.floor(i / 4), d = [[sz, sy], [sz, sy], [sx, sz], [sx, sz], [sx, sy], [sx, sy]][f]; uv.setXY(i, uv.getX(i) * d[0] / 2.5, uv.getY(i) * d[1] / 2.5); }
+    g.translate(x, y, z); parts[m].push(g);
+  };
+  box("floor", 0, -.5, -36, 32, 1, 96);                                                        // the floor, z 12 to -84
+  box("stone", -16.25, 3, -36, .5, 6, 96); box("stone", 16.25, 3, -36, .5, 6, 96);             // the side walls
+  box("stone", 0, 3, 12.25, 33, 6, .5); box("stone", 0, 4, -84.25, 33, 8, .5);                 // behind the line, the backstop
+  box("dark", 0, .01, 0, 30, .02, .1);                                                         // the line
+  box("wood", -4.5, .45, -29.5, .25, .9, 53); box("wood", 4.5, .45, -29.5, .25, .9, 53);       // the middle lane's low walls
+  for (const z of [-5, -10, -25, -50]) for (const x of [-4.5, 4.5]) box("dark", x, 1.2, z, .32, .6, .32);   // distance posts
+  box("stone", 10.5, 2, -10, 7, 4, .4);                                                        // the spray wall, 10 m out
+  box("stone", 9, 1.5, -24, 6, 3, .4); box("wood", 12.6, .5, -30, 1.2, 1, 1.2);                // a corner to peek round, and cover
+  box("wood", -6, .6, -66, 2, 1.2, 2); box("wood", 5, .6, -70, 3, 1.2, 1.5);                   // the grenade yard
+  box("stone", 0, 1.5, -76, 6, 3, .4); box("wood", -10, .5, -74, 1.5, 1, 1.5);
+  box("wood", 0, .45, 8, 26, .9, 1.2);                                                         // the models' table
   return parts;
 }
 export function mapMatrix(m) {
@@ -330,7 +271,7 @@ export function bombSites(W) {
 export function newPlayer() {
   return { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, duck: 0, onGround: false, jumpHeld: false,
            hp: 100, alive: true, mag: MAG, res: RESERVE, reloadAt: 0, nextShot: 0, spray: 0, lastShot: -9, punchX: 0, punchY: 0,
-           acc: 0, tag: 0, stamina: 0, landed: false, w: "ak", prim: "ak", last: "knife", zoom: 0, deployUntil: 0, zoomHeld: false,
+           acc: 0, tag: 0, stamina: 0, landed: false, pflip: "", sflip: "", silAt: 0, w: "ak", prim: "ak", last: "knife", zoom: 0, deployUntil: 0, zoomHeld: false,
            sec: "glock", pa: [0, 0], sa: [20, 120], c4: false, zeus: false, burstOn: false, burstLeft: 0, trig: false, cock: 0, nades: { he: 0, flash: 0, smoke: 0, molotov: 0, decoy: 0 },
            armor: 0, helmet: false };
 }
@@ -341,15 +282,15 @@ export function stow(s) { if (s.w && s.w === s.prim) s.pa = [s.mag, s.res]; else
 export function held(s, id) { return id === s.w ? [s.mag, s.res] : id === s.prim ? s.pa.slice() : id === s.sec ? s.sa.slice() : [0, 0]; }
 /* take another weapon out: the one in hand is holstered with its ammunition, a cocked grenade is put back */
 export function draw(s, want, t) {
-  stow(s); s.last = s.w; s.w = want; s.zoom = 0; s.reloadAt = 0; s.cock = 0; s.burstLeft = 0; s.deployUntil = t + WEAPONS[want].deploy;
+  stow(s); s.last = s.w; s.w = want; s.zoom = 0; s.reloadAt = 0; s.cock = 0; s.burstLeft = 0; s.silAt = 0; s.deployUntil = t + WEAPONS[want].deploy;   // a reload or a silencer half on is dropped
   if (want === s.prim) [s.mag, s.res] = s.pa; else if (want === s.sec) [s.mag, s.res] = s.sa; else if (want === "zeus") { s.mag = 1; s.res = 0; } else { s.mag = 0; s.res = 0; }
 }
 /* a fresh gun in hand (spawn, pickup), in its own slot: its full ammunition unless given */
 export function equip(s, id, mag, res) {
   const W1 = WEAPONS[id]; stow(s);
-  if (W1.slot === "s") s.sec = id; else s.prim = id;
+  if (W1.slot === "s") { s.sec = id; s.sflip = ""; } else { s.prim = id; s.pflip = ""; }   // a fresh gun, its silencer as it comes
   s.last = s.w === id ? s.last : s.w; s.w = id; s.mag = mag ?? W1.mag; s.res = res ?? W1.res;
-  s.zoom = 0; s.reloadAt = 0; s.spray = 0; s.acc = 0; s.cock = 0;
+  s.zoom = 0; s.reloadAt = 0; s.spray = 0; s.acc = 0; s.cock = 0; s.silAt = 0;
 }
 /* the next grenade the player carries after the one in hand, in CS's order; null if none */
 export function nextNade(s) {
@@ -363,7 +304,7 @@ export const height = s => C.stand + (C.crouch - C.stand) * s.duck;
 export const eye = s => C.eyeStand + (C.eyeCrouch - C.eyeStand) * s.duck;
 export function copyPlayer(dst, src) {
   dst.pos.copy(src.pos); dst.vel.copy(src.vel);
-  for (const k of ["yaw", "pitch", "duck", "onGround", "jumpHeld", "hp", "alive", "mag", "res", "reloadAt", "nextShot", "spray", "lastShot", "punchX", "punchY", "acc", "tag", "w", "prim", "last", "zoom", "deployUntil", "zoomHeld", "sec", "trig", "cock", "armor", "helmet", "stamina", "landed", "c4", "zeus", "burstOn", "burstLeft"]) dst[k] = src[k];
+  for (const k of ["yaw", "pitch", "duck", "onGround", "jumpHeld", "hp", "alive", "mag", "res", "reloadAt", "nextShot", "spray", "lastShot", "punchX", "punchY", "acc", "tag", "w", "prim", "last", "zoom", "deployUntil", "zoomHeld", "sec", "trig", "cock", "armor", "helmet", "stamina", "landed", "c4", "zeus", "burstOn", "burstLeft", "pflip", "sflip", "silAt"]) dst[k] = src[k];
   dst.pa = src.pa.slice(); dst.sa = src.sa.slice(); dst.nades = { ...src.nades }; for (const n of NADES) dst.nades[n] = dst.nades[n] || 0;   // copies, never shared: prediction mutates them
   return dst;
 }
@@ -407,7 +348,10 @@ export function move(w, s, cmd, dt = DT) {
   // CS's stamina (2026-11-14): a jump costs 0.08 x its speed, a landing 0.05 x the fall speed (units a second), at most
   // 80; the first step on the ground after a landing loses that share of the run, and it caps the run while it wears off
   // at 60 a second. A jump on the very tick of landing never touches the ground, so it skips the loss: CS's bunny hop
-  if (s.onGround && !was) { s.stamina = Math.min(STAMINA.max, (s.stamina || 0) + STAMINA.land * Math.max(0, -vy0) / U); s.landed = true; }   // paid on the first ground step (a jump on that very tick skips it, as in CS)
+  if (s.onGround && !was) { s.stamina = Math.min(STAMINA.max, (s.stamina || 0) + STAMINA.land * Math.max(0, -vy0) / U); s.landed = true;
+    /* landing inaccuracy (2026-11-29): the gun's land degrees for a fall as fast as a jump's take-off, more for a drop,
+       into the same decaying spread a shot adds to (it fades with the gun's tau) */
+    const W0 = WEAPONS[s.w]; if (W0 && W0.land) s.acc = (s.acc || 0) + W0.land * clamp(-vy0 / C.jump, 0, 1.5); }   // paid on the first ground step (a jump on that very tick skips it, as in CS)
   else if (s.onGround && s.stamina > 0) s.stamina = Math.max(0, s.stamina - STAMINA.rec * dt);
   if (was && !s.onGround && s.vel.y <= 0) { const o = s.pos.clone(); o.y += .3; const g = w.first(o, DOWN, .62); if (g && Math.abs(g.face.normal.y) > .7) { s.pos.y = g.point.y; s.vel.y = 0; s.onGround = true; } }
 }
@@ -476,7 +420,7 @@ export function block(s, others) {
 export function inaccuracy(s) {
   const W0 = wpn(s); if (W0.melee || W0.nade || W0.c4) return 0;
   const sp = Math.hypot(s.vel.x, s.vel.z), wmax = W0.speed * U;
-  let a = s.zoom && W0.scoped != null ? W0.scoped : W0.base[s.duck > .5 ? 1 : 0];
+  let a = s.zoom && W0.scoped != null ? W0.scoped : W0.base[s.duck > .5 ? 1 : 0] * (silOn(s) ? W0.silencer.spread : 1);   // a silencer steadies the gun at rest
   a += clamp((sp - .34 * wmax) / (.66 * wmax), 0, 1) * W0.move; if (!s.onGround) a += W0.air;
   a += (s.acc || 0) * (s.zoom && W0.scoped != null ? .5 : 1);    // the spray's own spread, halved when scoped
   return a * DEG;
@@ -491,16 +435,23 @@ export function weapon(s, cmd, t, seed) {
   if (want && want !== s.w && WEAPONS[want] && (want === "knife" || want === s.prim || want === s.sec || (WEAPONS[want].nade && s.nades[want] > 0) || (want === "c4" && s.c4) || (want === "zeus" && s.zeus))) draw(s, want, t);
   const W0 = wpn(s), pull = !!cmd.fire && !s.trig; s.trig = !!cmd.fire;
   if (s.acc > 0) s.acc = s.acc < 1e-3 ? 0 : s.acc * Math.exp(-DT / (W0.tau || .15));
-  // reloading: a whole magazine at once, or a shotgun one shell at a time
-  if (s.reloadAt && t >= s.reloadAt) {
-    if (W0.shell) { if (s.res > 0 && s.mag < W0.mag) { s.mag++; s.res--; } s.reloadAt = s.mag < W0.mag && s.res > 0 ? t + W0.shell : 0; }
-    else { const n = Math.min(W0.mag - s.mag, s.res); s.mag += n; s.res -= n; s.reloadAt = 0; }
+  /* reloading (phases 2026-11-29): a shotgun one shell at a time; a magazine counts when it seats (phases.in of the
+     reload, with its click) and the gun is ready when the bolt or slide has run home (reloadAt). Switching before the
+     magazine seats keeps the old one; switching after keeps the new one and skips the rest (CS's reload cancel) */
+  if (s.reloadAt && W0.shell) { if (t >= s.reloadAt) { if (s.res > 0 && s.mag < W0.mag) { s.mag++; s.res--; } s.reloadAt = s.mag < W0.mag && s.res > 0 ? t + W0.shell : 0; } }
+  else if (s.reloadAt) {
+    if (t >= s.reloadAt - (W0.reload || 0) * (1 - (W0.phases ? W0.phases.in : 1)) - 1e-9) { const n = Math.min(W0.mag - s.mag, s.res); if (n > 0) { s.mag += n; s.res -= n; } }
+    if (t >= s.reloadAt) s.reloadAt = 0;
+  }
+  if (s.silAt && t >= s.silAt) {   // the silencer is on (or off): the turn finishes
+    if (s.w === s.prim) s.pflip = s.pflip === s.w ? "" : s.w; else if (s.w === s.sec) s.sflip = s.sflip === s.w ? "" : s.w;
+    s.silAt = 0;
   }
   /* recovery starts one tick after the gun could have fired again (audit 2026-11-23): shots land on whole ticks, so an
      AK's 0.1 s comes round on the 7th tick (0.109 s), and "longer than the cycle" was true on the very tick of every
      next shot. A held spray lost its climb before each bullet: it never left the pattern's first entry until today, and
      after the curve below it stalled at the 7th */
-  if (t - s.lastShot > (W0.rate || .1) + DT + 1e-6) { s.spray *= Math.exp(-DT * 4.06 / (W0.rec || .42)); if (s.spray < .5) s.spray = 0;   /* curve, not a line (2026-11-23): a full spray still resets in rec, but a 3-shot burst needs ~.45 rec (AK ~.2 s), so fast taps climb */ const k = Math.exp(-DT * (W0.pr || 9)); s.punchX *= k; s.punchY *= k; }
+  if (t - s.lastShot > (W0.rate || .1) + DT + 1e-6) { s.spray *= Math.exp(-DT * 4.06 / ((s.spray <= (W0.tapShots ?? 3) ? W0.recTap : W0.rec) || .42));   /* a tap settles on recoverTap, a spray on recoverSpray (2026-11-29) */ if (s.spray < .5) s.spray = 0;   /* curve, not a line (2026-11-23): a full spray still resets in rec, but a 3-shot burst needs ~.45 rec (AK ~.2 s), so fast taps climb */ const k = Math.exp(-DT * (W0.pr || 9)); s.punchX *= k; s.punchY *= k; }
   if (!s.alive) return null;
   if (W0.c4) { s.zoomHeld = !!cmd.zoom; return null; }   // the bomb: holding fire on a site plants it, which the server decides
   // a grenade: left click cocks a full throw, right click a lob, both together a medium one; it flies on release
@@ -519,28 +470,29 @@ export function weapon(s, cmd, t, seed) {
   const zp = !!cmd.zoom && !s.zoomHeld; s.zoomHeld = !!cmd.zoom;
   if (zp && W0.zoom && !s.reloadAt) s.zoom = (s.zoom + 1) % W0.zoom.length;
   if (zp && W0.burst) { s.burstOn = !s.burstOn; s.burstLeft = 0; }   // the Glock and FAMAS: right click for three-round bursts
+  if (zp && W0.silencer && !s.reloadAt && !s.silAt && t >= s.deployUntil) s.silAt = t + (silOn(s) ? W0.silencer.detach : W0.silencer.attach);   // right click: screw the silencer on or off
   if (W0.melee) {
     if (!cmd.fire || t < s.nextShot - 1e-6 || t < s.deployUntil) return null;
     s.nextShot = t + W0.rate; s.lastShot = t;
     return { melee: true, dir: viewDir(s.yaw, s.pitch) };
   }
-  if (cmd.reload && !s.reloadAt && s.mag < W0.mag && s.res > 0) { s.reloadAt = t + (W0.shell || W0.reload); s.zoom = 0; }
+  if (cmd.reload && !s.reloadAt && !s.silAt && s.mag < W0.mag && s.res > 0) { s.reloadAt = t + (W0.shell || W0.reload); s.zoom = 0; }
   if (cmd.fire && W0.shell && s.reloadAt && s.mag > 0) s.reloadAt = 0;      // a shotgun fires between shells
   let trigger = !!cmd.fire && (W0.auto !== false || pull);
   if (W0.burst && s.burstOn) { if (pull && !s.burstLeft && t >= s.nextShot - 1e-6 && t >= s.deployUntil) s.burstLeft = Math.min(3, s.mag); trigger = s.burstLeft > 0; }
-  if (!trigger || s.reloadAt || t < s.nextShot - 1e-6 || t < s.deployUntil) return null;
+  if (!trigger || s.reloadAt || s.silAt || t < s.nextShot - 1e-6 || t < s.deployUntil) return null;
   if (s.mag <= 0) { s.burstLeft = 0; if (s.res > 0) { s.reloadAt = t + (W0.shell || W0.reload); s.zoom = 0; } return null; }
   /* the next shot is due a cycle after this one was due, not after the tick it landed on (audit 2026-11-23), as CS
      carries the remainder: rounding every gap up to a whole tick fired the AK at 549 a minute instead of 600 */
   s.mag--; s.nextShot = (t - s.nextShot < DT - 1e-6 ? s.nextShot : t) + W0.rate; s.lastShot = t;
-  if (s.burstLeft > 0) { s.burstLeft--; s.nextShot = t + (s.burstLeft > 0 ? .055 : W0.burstDelay || .4); }
-  const cone = inaccuracy(s) * (W0.burst && s.burstOn ? 1.6 : 1);
+  if (s.burstLeft > 0) { s.burstLeft--; s.nextShot = t + (s.burstLeft > 0 ? W0.burstGap || .055 : W0.burstDelay || .4); }
+  const sil = silOn(s), kk = sil ? W0.silencer.kick : 1, cone = inaccuracy(s) * (W0.burst && s.burstOn ? W0.burstSpread || 1.6 : 1);
   if (W0.fire) s.acc = Math.min(W0.accMax || 3, (s.acc || 0) + W0.fire);
-  if (W0.spray) { const sp = W0.spray[Math.min(Math.floor(s.spray), W0.spray.length - 1)]; s.spray = Math.min(s.spray + 1, W0.spray.length - 1); s.punchX = sp[0] * DEG; s.punchY = sp[1] * DEG; }
-  else { s.punchX = 0; s.punchY = (W0.kick || 0) * DEG; }
+  if (W0.spray) { const sp = W0.spray[Math.min(Math.floor(s.spray), W0.spray.length - 1)]; s.spray = Math.min(s.spray + 1, W0.spray.length - 1); s.punchX = sp[0] * DEG * kk; s.punchY = sp[1] * DEG * kk; }
+  else { s.punchX = 0; s.punchY = (W0.kick || 0) * DEG * kk; }
   const R = rng(seed), r = Math.sqrt(R()) * cone, th = R() * Math.PI * 2, aimX = W0.spray ? s.punchX : 0, aimY = W0.spray ? s.punchY : 0;
   const yaw = s.yaw - (aimX + r * Math.cos(th)), pitch = s.pitch + (aimY + r * Math.sin(th));
-  const out = { dir: viewDir(yaw, pitch), z: s.zoom, w: s.w };   // z: the zoom it was fired at (an AWP unzooms right after); w: the gun
+  const out = { dir: viewDir(yaw, pitch), z: s.zoom, w: s.w, sil };   // z: the zoom it was fired at (an AWP unzooms right after); w: the gun; sil: silenced
   if (W0.unzoom) s.zoom = 0;
   if (s.w === "zeus") { s.zeus = false; draw(s, s.prim || s.sec || "knife", t); }   // one charge: the Zeus is gone once fired
   if (W0.pellets) {   // each pellet its own way inside the cone, around where the shot went

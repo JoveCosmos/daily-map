@@ -58,18 +58,17 @@ function loadClips() { if (clipsAsked || !AC) return; clipsAsked = true;
    (2026-11-24) a real bolt-action's whole report, its boom and the range's echo rolling under it, pitched down toward a
    .338 magnum, and a deeper ring off the street round you (the third number: your own shot's share of the echo, .12 if
    not given). The rest share a recording per class, pitched apart */
-const GUNCLIP = { usp: ["usp", 1], ak: ["ak", 1], galil: ["rifle_ak", 1.06], sg553: ["rifle_ak", .96], negev: ["rifle_ak", .88], m4: ["m4", 1], famas: ["rifle_m4", 1.07], aug: ["rifle_m4", .95],
-  glock: ["glock", 1], p250: ["pistol_9", .94], tec9: ["pistol_9", 1.1], cz75: ["pistol_380", .97], fiveseven: ["pistol_380", 1.08], deagle: ["deagle", 1],
-  mp9: ["smg_9", 1.07], mp7: ["smg_9", 1.13], p90: ["smg_9", 1.18], mac10: ["smg_ppsh", 1.05], ump: ["smg_ppsh", .92],
-  nova: ["shotgun_nova", 1], xm1014: ["shotgun_cd", 1.04], awp: ["awp", 1, .22], ssg08: ["sniper_300", 1.06] };
+/* since 2026-11-29 each gun's clip is in its profile (weapons.js audio.clip); a silencer can name its own (the USP-S's
+   suppressed recording) or none, and then the synthesizer below makes the silenced shot */
+const GUNCLIP = Object.fromEntries(Object.entries(WEAPONS).filter(([, W0]) => W0.clip).map(([w, W0]) => [w, W0.clip]));
 function playClip(name, vol, rate = 1, to = dest()) { const b = CLIPS[name]; if (!AC || !b) return false;
   const s = AC.createBufferSource(); s.buffer = b; s.playbackRate.value = rate; const g = AC.createGain(); g.gain.value = vol; s.connect(g).connect(to); s.start(); return true; }
-function gunClip(w, vol, near) { const c = GUNCLIP[w]; if (!c) return false; const k = c[0] + (near ? "_near" : "_far") + (Math.random() < .5 ? 1 : 2);
+function gunClip(w, vol, near, c = GUNCLIP[w], sil = false) { if (!c) return false; const k = c[0] + (near ? "_near" : "_far") + (Math.random() < .5 ? 1 : 2);
   const name = CLIPS[k] ? k : c[0] + (near ? "_near" : "_far") + 1;
   if (!playClip(name, vol * (near ? .85 : 1.05), c[1] * (.97 + Math.random() * .06))) return false;
   if (!SND && VERB) playClip(name, vol * (c[2] || .12), c[1], VERB);   // your own shot rings off the street a little too
   if (c[0].startsWith("sniper")) sniperWeight(name, vol, near, c[1]);
-  if (w === "usp" && near) playClip("click", vol * .25, 1.15);   // a suppressor leaves the slide audible
+  if (sil && near) playClip("click", vol * .25, 1.15);   // a suppressor leaves the slide audible
   return true; }
 /* the SSG 08's weight (2026-11-22): its recording alone is a short crack, so it gets a chest punch, its own echo rolling back
    from the far walls (the shot itself through a darkening feedback delay, panned side to side) and a long low rumble,
@@ -108,7 +107,49 @@ const GUNSND = { m4a1s: { len: .12, lp: 1100, gain: .38, thump: 90 }, zeus: { le
                  xm1014: { len: .3, lp: 1400, gain: 1.4, thump: 65 }, negev: { len: .12, lp: 2200, gain: .9, thump: 100 }, ssg08: { len: .2, lp: 2600, gain: 1.15, thump: 85 },
                  usp: { len: .09, lp: 900, gain: .32, thump: 0 }, glock: { len: .1, lp: 3400, gain: .55, thump: 160 }, deagle: { len: .26, lp: 1700, gain: 1.3, thump: 75 },
                  mp9: { len: .09, lp: 3000, gain: .6, thump: 150 }, mac10: { len: .09, lp: 2700, gain: .62, thump: 140 }, nova: { len: .34, lp: 1300, gain: 1.5, thump: 60 } };
-function gunSound(w, vol = 1, near = true) { const t = TONE[w] || TONE.ak; if (WEAPONS[w] && (WEAPONS[w].nade || WEAPONS[w].c4)) return; if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   // the air, then the real blade (SOUNDS.md)
+/* the gunshot synthesizer (2026-11-29): a shot from numbers alone (weapons.js audio.synth), no recording needed.
+   Layers: the supersonic CRACK (a few ms of white noise above 3.5 kHz), the BODY (white and pink noise through a
+   band-pass at the gun's pitch, plus a low-passed copy for weight, falling away over decay), the PUNCH (a sine sweeping
+   down: the chest thump), a short metallic RING (a narrow band-pass: the AK's bark), and for a silenced shot the high
+   CHIRP of the gas and the action's clack; the TAIL goes to the room's echo. Everything goes through dest(), so
+   distance, direction and walls (at()) apply as to a recording. Used for silenced shots without a recording, as a
+   layer under a recording (audio.layer), and for every gun when Settings asks for synthesized shots */
+let NOISE = null, PINK = null;
+function noiseBufs() { if (NOISE) return; const n = AC.sampleRate | 0; NOISE = AC.createBuffer(1, n, AC.sampleRate); PINK = AC.createBuffer(1, n, AC.sampleRate);
+  const w = NOISE.getChannelData(0), p = PINK.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; w[i] = x;   // pink by Paul Kellett's filter
+    b0 = .99886 * b0 + x * .0555179; b1 = .99332 * b1 + x * .0750759; b2 = .969 * b2 + x * .153852; b3 = .8665 * b3 + x * .3104856; b4 = .55 * b4 + x * .5329522; b5 = -.7616 * b5 - x * .016898;
+    p[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + x * .5362) * .11; b6 = x * .115926; } }
+class GunSynth {
+  static shot(P, vol = 1, near = true) {
+    if (!AC || !P) return; noiseBufs(); const t = AC.currentTime + .002, out = AC.createGain(); out.gain.value = (P.gain || 1) * vol * .9; out.connect(dest());
+    const end = t + P.decay * 2.5 + .25, src = b => { const s0 = AC.createBufferSource(); s0.buffer = b; s0.start(t, Math.random() * .6); s0.stop(end); return s0; };
+    const env = (g, peak, att, dec) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + att); g.gain.exponentialRampToValueAtTime(.0004, t + att + dec); return g; };
+    if (P.crack && near) { const hp = AC.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 3500; src(NOISE).connect(hp).connect(env(AC.createGain(), P.crack, .0004, .012)).connect(out); }
+    { const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = P.body[0]; bp.Q.value = P.body[1];
+      const gw = AC.createGain(), gp = AC.createGain(); gw.gain.value = 1 - (P.pink || 0); gp.gain.value = (P.pink || 0) * 2.4;
+      const nw = src(NOISE), np = src(PINK); nw.connect(gw).connect(bp); np.connect(gp).connect(bp); bp.connect(env(AC.createGain(), 1.5, .0012, P.decay)).connect(out);
+      const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = P.body[0] * .55; np.connect(lp).connect(env(AC.createGain(), .9, .002, P.decay * 1.4)).connect(out); }
+    if (P.punch && P.punch[2]) { const o = AC.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(P.punch[0], t); o.frequency.exponentialRampToValueAtTime(Math.max(20, P.punch[1]), t + P.decay * 1.6);
+      o.connect(env(AC.createGain(), P.punch[2] * (near ? 1 : .5), .003, P.decay * 1.8)).connect(out); o.start(t); o.stop(end); }
+    if (P.ring && P.ring[1]) { const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = P.ring[0]; bp.Q.value = 9; src(NOISE).connect(bp).connect(env(AC.createGain(), P.ring[1] * 3, .001, .07)).connect(out); }
+    if (P.chirp && near) { const o = AC.createOscillator(); o.type = "triangle"; o.frequency.setValueAtTime(P.chirp[0], t); o.frequency.exponentialRampToValueAtTime(P.chirp[1], t + .018);
+      o.connect(env(AC.createGain(), P.chirp[2], .0008, .022)).connect(out); o.start(t); o.stop(t + .08); }
+    if (P.mech && near) { const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 2600; bp.Q.value = 4; const g = AC.createGain(); g.gain.setValueAtTime(0, t + .03); g.gain.linearRampToValueAtTime(P.mech * .8, t + .031); g.gain.exponentialRampToValueAtTime(.0004, t + .05); src(NOISE).connect(bp).connect(g).connect(out); }
+    if (VERB && !SND && P.tail) { const g = AC.createGain(); g.gain.value = P.tail * .5; out.connect(g).connect(VERB); }
+  }
+}
+/* the silencer going on or off (2026-11-29): the threads' quick metal ticks, rising as it screws on (falling as it comes
+   off), over most of the time it takes, and a seating knock at the end of screwing on */
+function silencerSound(on, secs) { if (!AC) return; const n = 7, span = secs * .8 * 1000;
+  for (let i = 0; i < n; i++) setTimeout(() => { if (!AC) return; const t = AC.currentTime, f = on ? 2600 + i * 260 : 4200 - i * 260;
+    const o = AC.createOscillator(), g = AC.createGain(); o.type = "triangle"; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.08, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + .03);
+    o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }, 120 + i * span / n + Math.random() * 40);
+  if (on) setTimeout(() => clack(.45, 1500), span + 160); }
+function gunSound(w, vol = 1, near = true, sil = false) { const t = TONE[w] || TONE.ak; const W1 = WEAPONS[w] || {};
+  if (sil && W1.silencer) { if (!SET.synth && W1.silencer.clip && gunClip(w, vol, near, W1.silencer.clip, true)) return; GunSynth.shot(W1.silencer.synth, vol, near); return; }
+  if (SET.synth && W1.synth && !W1.melee) { GunSynth.shot(W1.synth, vol, near); return; }
+  if (W1.layer && W1.synth && near) GunSynth.shot({ ...W1.synth, gain: (W1.synth.gain || 1) * W1.layer, tail: 0 }, vol, near);   // the synthesized punch under the recording if (WEAPONS[w] && (WEAPONS[w].nade || WEAPONS[w].c4)) return; if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   // the air, then the real blade (SOUNDS.md)
   if (gunClip(w, vol, near)) { if ((w === "awp" || w === "ssg08") && near && !SND) { setTimeout(() => playClip("bolt_back", .55, 1), 420); setTimeout(() => playClip("bolt_fwd", .55, 1), 640); } return; }   // the bolt after your own shot
   if (w === "awp") return sniperSound(vol, near);
   const P = GUNSND[w]; if (!P) return shot(vol * t[0], t[1]);
@@ -131,7 +172,8 @@ function reloadSound(vol, w) { const W0 = WEAPONS[w] || {}, r = W0.reload || 2, 
   if (!CLIPS.mag_in) { clack(vol, 2200); setTimeout(() => clack(vol * 1.1, 1800), r * 550); return; }
   if (W0.shell) { const n = Math.min(4, W0.mag || 4); for (let i = 0; i < n; i++) setTimeout(() => playClip("mag_in", vol * .8, 1.4 + Math.random() * .1, to), 150 + i * W0.shell * 1000);
     setTimeout(() => playClip("slide", vol, .72, to), 150 + n * W0.shell * 1000); return; }
-  for (const [c, at0, pitch] of RELOADS[RELOADKIND[w] || "rifle"]) setTimeout(() => playClip(c, vol, pitch * (.98 + Math.random() * .04), to), at0 * r * 1000); }
+  const L = RELOADS[W0.reloadKind in RELOADS ? W0.reloadKind : RELOADKIND[w] || "rifle"], ph = W0.phases;   // the clicks on the profile's phases (the sim counts the magazine at "in")
+  L.forEach(([c, at0, pitch], i) => { const at1 = !ph ? at0 : c === "mag_out" ? ph.out : c === "mag_in" ? ph.in : i === L.length - 1 ? ph.bolt : at0; setTimeout(() => playClip(c, vol, pitch * (.98 + Math.random() * .04), to), at1 * r * 1000); }); }
 function pinSound(vol) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g2 = AC.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(3800, t); o.frequency.exponentialRampToValueAtTime(2100, t + .05); g2.gain.setValueAtTime(.18 * vol, t); g2.gain.exponentialRampToValueAtTime(.001, t + .08); o.connect(g2).connect(dest()); o.start(t); o.stop(t + .09); }
 /* the sniper: a supersonic crack, a deep chest boom, an echo rolling off the walls, and (for the shooter) the bolt cycling */
 const noiseBuf = (secs, shape) => { const n = AC.sampleRate * secs | 0, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * shape(i / n); return b; };
@@ -186,4 +228,4 @@ function tickDmg() { const now = nowS(), w = innerWidth, h = innerHeight, V = ne
 let dryAt = 0; function dryFire() { const W0 = WEAPONS[me.w] || {}; if (!AC || !me.alive || me.mag > 0 || me.reloadAt || W0.melee || W0.nade || W0.c4 || nowS() - dryAt < .25) return; dryAt = nowS(); playClip("click", .55, 1.5); }
 function tink(freq = 1800) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq; g.gain.setValueAtTime(.15, t); g.gain.exponentialRampToValueAtTime(.001, t + .12); o.connect(g).connect(dest()); o.start(t); o.stop(t + .13); }
 
-export { AC, OUT, MG, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };
+export { GunSynth, silencerSound, AC, OUT, MG, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };
