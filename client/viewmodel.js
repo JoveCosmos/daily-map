@@ -4,7 +4,7 @@ import { applyFinish, gunModel, loadGunModels, loadFighters, loadArms, makeArms,
 import { poseHands, mountArms, gripFor, thirdGrips } from "./hands.js";
 setGrips(thirdGrips);   // other players' hands on the grips measured for yours
 import { camera, params, gltf, scene } from "./core.js";
-import { WIDS, WEAPONS, clamp } from "../sim.js";
+import { WIDS, WEAPONS, clamp, silOn } from "../sim.js";
 import { myTeam, SET, dispose, others, reskin, KC, me, DRAWK } from "../game.js";
 /* ── the weapon in hand: the real model, gloved hands and forearms holding it ── */
 let ARMS = null;   // the rigged arms once loaded (below); until then the old hands
@@ -52,12 +52,40 @@ function poseArms(w) {
   const W0 = WEAPONS[w] || {}, st = { drawK: DRAWK };
   if (me.reloadAt && me.w === w && !KC.on) { const r = W0.shell || W0.reload || 2;
     if (W0.shell) st.sp = 1 - ((me.reloadAt - me.clock) / r % 1 + 1) % 1; else st.rp = clamp(1 - (me.reloadAt - me.clock) / r, 0, 1); }
+  // a silencer going on or off (your own gun): which way and its share done (the support hand screws it: hands.js SILTURN)
+  if (me.silAt && me.w === w && !KC.on && W0.silencer) { const on = silOn(me); st.sil = { on: !on, k: clamp(1 - (me.silAt - me.clock) / (on ? W0.silencer.detach : W0.silencer.attach), 0, 1) }; }
   poseHands(ARMS, w, vm, camera, st);
 }
 const muzzle = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   gr.addColorStop(0, "rgba(255,240,200,1)"); gr.addColorStop(.35, "rgba(255,180,80,.8)"); gr.addColorStop(1, "rgba(255,120,30,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); sp.scale.setScalar(.12); camera.add(sp); return sp; })();
 const GUNPOS = new THREE.Vector3(.2, -.2, -.42);
-const gunTip = () => camera.localToWorld(GUNPOS.clone().add(new THREE.Vector3(0, .036 * .62, -(MUZZLE[me.w] || .6) * .62)));
+/* the muzzle (2026-11-30): where each gun's bore ends in its holder's frame (the view's; other players' guns are the same
+   holder, fitted to the same box), and its silencer's front when it has one, measured once off the mesh: the middle of
+   what lies in its front 2 cm, 1.5 cm ahead. The flash, the muzzle light and your tracer start there as the gun is posed
+   this frame (kick, bob, sway, the draw, the silencer's turn), other players' flash and tracer at their gun's. They sat at
+   a fixed point in front of the camera from a table of each gun's reach (a kicking gun left its flash hanging off the
+   muzzle), and other players' flashes floated 0.7 m in front of their eyes */
+const _ti = new THREE.Matrix4(), _tm = new THREE.Matrix4(), _tv = new THREE.Vector3(), _cp = new THREE.Vector3();
+const inSil = o => { for (let q = o; q; q = q.parent) if (q.name === "silencer") return true; return false; };
+function measureTip(V) {
+  V.updateMatrixWorld(true); _ti.copy(V.matrixWorld).invert();
+  const scan = pick => {
+    const each = fn => V.traverse(o => { if (!o.isMesh || !pick(o)) return; _tm.multiplyMatrices(_ti, o.matrixWorld); const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) fn(_tv.fromBufferAttribute(p, i).applyMatrix4(_tm)); });
+    let z0 = Infinity; each(v => { if (v.z < z0) z0 = v.z; }); if (z0 === Infinity) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; each(v => { if (v.z < z0 + .02) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); } });
+    return new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, z0 - .015); };
+  return { bare: scan(o => !inSil(o) && !o.userData.nohand), sil: scan(inSil) };
+}
+const tipView = w => { const V = VIEW[w]; return V ? V.userData.tip || (V.userData.tip = measureTip(V)) : null; };
+const silOf = V => V.userData.sil !== undefined ? V.userData.sil : (V.userData.sil = V.getObjectByName("silencer") || null);
+/* a point in a gun's holder frame for the muzzle: the silencer's front when it is on (sil, or as the view shows it) */
+const tipFor = (w, sil) => { const T = tipView(w); return T && T.bare ? (sil && T.sil ? T.sil : T.bare) : null; };
+function tipCam(w) {   // your gun's muzzle in the camera's frame, as posed now
+  const V = VIEW[w], sv = V && silOf(V), p = V && tipFor(w, !!(sv && sv.visible));
+  if (!p) return _cp.set(GUNPOS.x, GUNPOS.y + .025, GUNPOS.z - (MUZZLE[w] || .6) * .62);
+  gun.updateMatrix(); V.updateMatrix(); return _cp.copy(p).applyMatrix4(V.matrix).applyMatrix4(gun.matrix);
+}
+const gunTip = () => camera.localToWorld(tipCam(me.w).clone());
 
-export { initViews, ARMS, glove, sleeve, HOLD, handAt, viewModel, gun, VIEW, rebuildViews, ARMS_T, _v, _q, _cq, poseArms, muzzle, GUNPOS, gunTip };
+export { initViews, ARMS, glove, sleeve, HOLD, handAt, viewModel, gun, VIEW, rebuildViews, ARMS_T, _v, _q, _cq, poseArms, muzzle, GUNPOS, gunTip, tipCam, tipFor };

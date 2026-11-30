@@ -30,12 +30,12 @@ function relock() { let p; try { p = pointerLock(); } catch (e) { return setLock
   if (p && p.catch) p.catch(() => { if (!document.pointerLockElement) setLocked(false); }); }
 function drawBuy() {
   const el = $("buy"); el.hidden = !BUY.open; if (!BUY.open) return;
-  const money = me.mo || 0, row = (n, label, price, ok) => `<button type="button" data-n="${n}" class="${ok ? "" : "no"}"><kbd>${n}</kbd><span>${esc(label)}</span>${price != null ? `<b>$${price}</b>` : ""}</button>`;
+  const range = !!(GM && GM.m === "range"), ib = me.ib || range, money = me.mo || 0, cash = range ? "free" : "$" + money, row = (n, label, price, ok) => `<button type="button" data-n="${n}" class="${ok ? "" : "no"}"><kbd>${n}</kbd><span>${esc(label)}</span>${price != null ? `<b>$${price}</b>` : ""}</button>`;   /* the range: everything, free, anywhere (the server sends no ib there) */
   // phones get real buttons to go back and to close (2026-11-16: the keyboard hints left a phone no way out)
   const foot = back => TOUCH ? `<div class="bf">${back ? `<button type="button" data-n="0">Back</button>` : ""}<button type="button" data-n="close">Close</button></div>` : "";
-  if (BUY.cat < 0) el.innerHTML = `<h4>Buy <small>$${money}</small></h4>` + BUYCATS.map((c, i) => row(i + 1, c[0], null, true)).join("") + (TOUCH && me.ib ? "" : `<p>${me.ib ? "B or Esc to close" : "Buying is over for this round"}</p>`) + foot(false);
+  if (BUY.cat < 0) el.innerHTML = `<h4>Buy <small>${cash}</small></h4>` + BUYCATS.map((c, i) => row(i + 1, c[0], null, true)).join("") + (TOUCH && ib ? "" : `<p>${ib ? "B or Esc to close" : "Buying is over for this round"}</p>`) + foot(false);
   else { const items = BUYCATS[BUY.cat][1].filter(it => itemPrice(it) != null);
-    el.innerHTML = `<h4>${esc(BUYCATS[BUY.cat][0])} <small>$${money}</small></h4>` + items.map((it, i) => { const p = itemPrice(it); return row(i + 1, itemName(it), GM && GM.m === "range" ? null : p, me.ib && p <= money); }).join("") + (TOUCH ? foot(true) : `<p>0 back, B or Esc to close</p>`); }
+    el.innerHTML = `<h4>${esc(BUYCATS[BUY.cat][0])} <small>${cash}</small></h4>` + items.map((it, i) => { const p = itemPrice(it); return row(i + 1, itemName(it), range ? null : p, ib && p <= money); }).join("") + (TOUCH ? foot(true) : `<p>0 back, B or Esc to close</p>`); }
 }
 function buyKey(code) {
   if (code === "Escape") return buyMenu(false);
@@ -51,25 +51,33 @@ function onTap(el, fn) { el.addEventListener("click", ev => { const b = ev.targe
 onTap($("buy"), b => b.dataset.n === "close" ? buyMenu(false) : buyKey("Digit" + b.dataset.n));
 /* grenade lineups (2026-11-17): with a smoke in hand on the attacking side, a ring marks each spot the server found a
    smoke from (its site written over it); standing in one, a dot shows where to look, a circle where it will land, and
-   the prompt says which click (left: full, right: a lob, both: medium) */
-const LU = { list: [], marks: [], aim: null, land: null };
+   the prompt says which click (left: full, right: a lob, both: medium). The range's grenade yard (2026-11-30) sends a
+   lineup for each grenade, named: their rings show with that grenade in hand, in its colour, and a flash's or an HE's
+   mark is the point in the air where it goes off (a ball, seen through walls) rather than a circle on the floor */
+const LU = { list: [], marks: [], aim: null, land: null, burst: null, cur: null, off: false };
+const LUC = { smoke: 0x5ff0ff, flash: 0xfff27a, molotov: 0xff9a3c, he: 0x9dff6a }, luName = l => l.name || "Smoke " + l.site;
+const throwName = str => (TOUCH ? (str === 1 ? "tap Fire" : str === 0 ? "tap Lob" : "hold Fire and Lob together") : str === 1 ? "left click" : str === 0 ? "right click" : "hold both buttons").replace(/ /g, "\u00a0");   /* kept on one line */
 function setLineups(list) {
-  for (const o of LU.marks) { scene.remove(o); dispose(o); } LU.marks = []; LU.list = list || [];
+  for (const o of LU.marks) { scene.remove(o); dispose(o); } LU.marks = []; LU.list = list || []; LU.cur = null;
   if (!LU.aim) { LU.aim = new THREE.Mesh(new THREE.SphereGeometry(.05, 12, 8), new THREE.MeshBasicMaterial({ color: 0x5ff0ff, depthTest: false, transparent: true }));
     LU.aim.renderOrder = 9; LU.aim.visible = false; scene.add(LU.aim);
-    LU.land = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.3, 40), new THREE.MeshBasicMaterial({ color: 0x5ff0ff, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false }));
-    LU.land.rotation.x = -Math.PI / 2; LU.land.visible = false; scene.add(LU.land); }
-  for (const l of LU.list) { const g = new THREE.Group(); g.position.set(l.p[0], l.p[1] + .03, l.p[2]);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(.32, .42, 32), new THREE.MeshBasicMaterial({ color: 0x5ff0ff, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; g.add(ring);
-    const tag = label("Smoke " + l.site, "#5ff0ff"); tag.position.y = 1.2; g.add(tag); g.visible = false; scene.add(g); LU.marks.push(g); }
+    LU.land = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.3, 40), new THREE.MeshBasicMaterial({ color: 0x5ff0ff, transparent: true, opacity: .55, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+    LU.land.rotation.x = -Math.PI / 2; LU.land.renderOrder = 8; LU.land.visible = false; scene.add(LU.land);   /* seen behind a wall too: a lineup's smoke often lands out of sight */
+    LU.burst = new THREE.Mesh(new THREE.SphereGeometry(.3, 16, 10), new THREE.MeshBasicMaterial({ color: 0xfff27a, transparent: true, opacity: .65, depthTest: false, depthWrite: false }));
+    LU.burst.renderOrder = 8; LU.burst.visible = false; scene.add(LU.burst); }
+  for (const l of LU.list) { const g = new THREE.Group(), c = LUC[l.kind] ?? LUC.smoke; g.position.set(l.p[0], l.p[1] + .03, l.p[2]);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.32, .42, 32), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; g.add(ring);
+    const tag = label(luName(l), "#" + c.toString(16).padStart(6, "0")); tag.userData.draw(null); tag.position.y = 1.2;   /* no health bar under it */ g.add(tag); g.visible = false; scene.add(g); LU.marks.push(g); }
 }
 function tickLineups() {
   if (!LU.aim) return "";
-  const on = !!(GM && compLike(GM.m) && me.alive && me.w === "smoke" && myTeam === 1 && LU.list.length); let here = null;
-  LU.list.forEach((l, i) => { LU.marks[i].visible = on; if (on && Math.hypot(me.pos.x - l.p[0], me.pos.z - l.p[2]) < .45 && Math.abs(me.pos.y - l.p[1]) < 1) here = l; });
-  LU.aim.visible = LU.land.visible = !!here; if (!here) return "";
-  const e = camera.position; LU.aim.position.copy(e).addScaledVector(viewDir(here.yaw, here.pitch), 6); LU.land.position.set(here.land[0], here.land[1] + .05, here.land[2]);
-  return `Smoke ${here.site}: put the crosshair on the blue dot, stand still, then ${here.str === 1 ? "left click" : here.str === 0 ? "right click" : "hold both buttons"}`;
+  const range = !!(GM && GM.m === "range"), on = !!(me.alive && LU.list.length && (range ? !LU.off : GM && compLike(GM.m) && myTeam === 1));   /* off: the range panel's switch */ let here = null;
+  LU.list.forEach((l, i) => { const v = on && me.w === (l.kind || "smoke"); LU.marks[i].visible = v; if (v && Math.hypot(me.pos.x - l.p[0], me.pos.z - l.p[2]) < .45 && Math.abs(me.pos.y - l.p[1]) < 1) here = l; });
+  LU.cur = here; const air = !!here && (here.kind === "flash" || here.kind === "he");
+  LU.aim.visible = !!here; LU.land.visible = !!here && !air; LU.burst.visible = air; if (!here) return "";
+  const c = LUC[here.kind] ?? LUC.smoke; LU.aim.material.color.setHex(c); LU.land.material.color.setHex(c); LU.burst.material.color.setHex(c);
+  const e = camera.position; LU.aim.position.copy(e).addScaledVector(viewDir(here.yaw, here.pitch), 6); LU.land.position.set(here.land[0], here.land[1] + .05, here.land[2]); LU.burst.position.set(...here.land);
+  return `${luName(here)}: aim at the dot, stand still, ${throwName(here.str)}`;
 }
 /* the two sites, marked in the world by a faint ring on the ground (their letters are on the radar, as in CS) */
 const siteMarks = [];
@@ -96,7 +104,7 @@ let TMO = new Map();
 function beep(f = 2200, len = .06, vol = .35) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g2 = AC.createGain(); o.frequency.value = f; g2.gain.setValueAtTime(vol, t); g2.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g2).connect(dest()); o.start(t); o.stop(t + len + .01); }
 function tickComp(dt) {
   const comp = !!(GM && compLike(GM.m)); document.body.classList.toggle("comp", comp); document.body.classList.toggle("rt", !!(GM && GM.m === "rt"));
-  if (!comp) { if (BUY.open) buyMenu(false); return; }
+  if (!comp) { const range = !!(GM && GM.m === "range"); if (BUY.open && !range) buyMenu(false); if (TOUCH) $("tBuy").hidden = !(range && me.alive); return; }   /* the range has the menu too (it was closed again on the next frame there) */
   // money, with what just came in or went out
   const mo = me.mo || 0; if (lastMo != null && mo !== lastMo) { $("modelta").textContent = (mo > lastMo ? "+$" : "-$") + Math.abs(mo - lastMo); $("modelta").className = mo > lastMo ? "up" : "dn"; moFlash = 1.6; } lastMo = mo;
   moFlash = Math.max(0, moFlash - dt); $("modelta").style.opacity = Math.min(1, moFlash).toFixed(2); $("mov").textContent = "$" + mo;
@@ -119,4 +127,4 @@ function bombLook() {
   m.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); bombObj.add(m);
   bombObj.userData.led.position.set(0, b.max.y - b.min.y + .03, 0); bombObj.userData.hy = true;
 }
-export { PRICE, BUYCATS, BUY, SITES_C, lastMo, moFlash, lastBeep, itemName, itemPrice, buyMenu, relock, drawBuy, buyKey, onTap, LU, setLineups, tickLineups, siteMarks, setSites, bombObj, syncComp, TMO, beep, tickComp };
+export { PRICE, BUYCATS, BUY, SITES_C, lastMo, moFlash, lastBeep, itemName, itemPrice, buyMenu, relock, drawBuy, buyKey, onTap, LU, LUC, luName, throwName, setLineups, tickLineups, siteMarks, setSites, bombObj, syncComp, TMO, beep, tickComp };

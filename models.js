@@ -137,6 +137,7 @@ export const MUZZLE = { knife: .22, ak: .8, m4: .74, aug: .58, awp: 1.04, glock:
 const VARIANT = { p250: "glock", cz75: "glock", fiveseven: "glock", tec9: "mac10", mp7: "mp9", ump: "mac10", galil: "ak", famas: "aug", m4a1s: "m4", sg553: "aug", ssg08: "awp", xm1014: "nova", negev: "m4", p90: "mp9" };
 function variant(w, g) {
   const add = m => g.add(m);
+  { const s0 = g.getObjectByName("silencer"); if (s0) s0.parent.remove(s0); }   // a gun built on the Maverick does not carry its silencer (nor measure its length)
   // the base may be a Hunyuan 3D gun now, not the code one these parts were sized on: parts that sit on its outside are placed
   // from its own bounds (front, back, top) so nothing floats off it (2026-11-22)
   const bb = new THREE.Box3().setFromObject(g), front = -bb.min.z, back = -bb.max.z, top = bb.max.y;
@@ -151,7 +152,7 @@ function variant(w, g) {
   else if (w === "ump") { add(box(.045, .05, .22, MAT.black, back - .1, .02)); g.scale.set(1.2, 1.15, 1.15); }   // a full stock, a bigger box
   else if (w === "galil") add(profile([[.26, .0], [.46, .006], [.465, .058], [.26, .066]], .054, MAT.black));   // black handguard over the wood
   else if (w === "famas") { add(box(.02, .03, .3, MAT.black, .05, .13)); add(box(.012, .05, .012, MAT.black, -.07, .1)); add(box(.012, .05, .012, MAT.black, .17, .1)); }   // the carry handle
-  else if (w === "m4a1s") { add(tube(.02, .2, MAT.black, front + .08, tipY)); }                                // the suppressor
+  else if (w === "m4a1s") { const sil = new THREE.Group(); sil.name = "silencer"; sil.add(tube(.02, .2, MAT.black, front + .08, tipY)); add(sil); }   // the suppressor, its own part (it comes off)
   else if (w === "sg553") { add(tube(.022, .18, MAT.black, .05, .14)); add(tube(.026, .002, MAT.glass, .14, .14)); }   // its scope
   else if (w === "p90") { add(box(.05, .028, .24, MAT.glass, (front + back) / 2 + .03, top + .01)); }   // the clear top magazine and the bullpup butt (2026-11-22: the P90 had no model and was invisible)
   else if (w === "ssg08") g.scale.set(.86, .82, .82);                                                   // a lighter bolt gun than the AWP
@@ -216,6 +217,23 @@ export function setLite(v) { LITE = !!v; }
 export const BUST = "?v=20261123";
 export const fileFor = f => (LITE ? "m-" : "") + f;
 const LOADED = {}, LOADED3 = {};
+/* phones (2026-11-30): what is not in your own hands (other players' guns, guns on the floor, grenades in flight, the
+   floor's props) draws from a copy whose colour map is redrawn at 256 px. The light cut's 512 px maps, one per gun,
+   filled a phone's graphics memory to the 40 MB budget in a Deathmatch with the floor's sixteen guns, measured with
+   the whole match in view; the gun in your hands keeps its 512. One small texture per source image */
+const SMALL = new Map();
+function smallTex(t, px = 256) {
+  const im = t && t.isTexture && t.image; if (!im || !(Math.max(im.width || 0, im.height || 0) > px)) return t;
+  let s = SMALL.get(t.source.uuid); if (s) return s;
+  const k = px / Math.max(im.width, im.height), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  s = t.clone(); s.source = new THREE.Source(c); s.needsUpdate = true; SMALL.set(t.source.uuid, s); return s;
+}
+function smallMaps(root) {   /* in place: every mesh's material copied with its colour map made small (still shared, never disposed) */
+  root.traverse(o => { if (!o.isMesh) return; const one = m => { if (!m || !m.map) return m; const t = smallTex(m.map); if (t === m.map) return m; const n = m.clone(); n.map = t; n.userData.shared = true; return n; };
+    o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
+  return root;
+}
 /* floor pickups from Hunyuan 3D models (2026-11-29), by pickup kind: the light cut on every device, sized like the code-built
    ones they replace (size: the longest side, or the height for tall ones) and stood at base; the ammo box (kind 1) since
    2026-11-30, standing still on the floor as the code-built crate did. kit: the defuse kit (2026-11-30, a pouch 22 cm
@@ -225,6 +243,7 @@ export async function loadProps(loader) {
   await Promise.all(Object.entries(PROPS).map(async ([k, d]) => { try {
     const s = (await loader.loadAsync("models/" + d.file + BUST)).scene, root = new THREE.Group(); root.add(s);
     s.traverse(o => { if (o.isMesh) { o.material.userData.shared = true; o.geometry.userData.shared = true; o.castShadow = false; } });
+    if (LITE) smallMaps(s);   /* props are only ever on the floor or a thigh: small maps on a phone */
     let b = new THREE.Box3().setFromObject(root), e = b.getSize(new THREE.Vector3());
     root.scale.setScalar(d.size / (d.tall ? e.y : Math.max(e.x, e.z))); root.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(root);
     root.position.set(-(b.min.x + b.max.x) / 2, d.base - b.min.y, -(b.min.z + b.max.z) / 2); PROPL[k] = root;
@@ -247,7 +266,7 @@ export function wearKit(sd, on) {
 }
 export async function loadGunModels(loader) {
   await Promise.all(Object.entries(IMPORTED).flatMap(([w, d]) => [
-    (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST)).scene); if (LITE) LOADED[w] = LOADED3[w]; } catch (e) {} })(),
+    (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST)).scene); if (LITE) { LOADED[w] = LOADED3[w]; LOADED3[w] = smallMaps(LOADED[w].clone()); } } catch (e) {} })(),
     LITE ? null : (async () => { try { LOADED[w] = fitImported(w, d, (await loader.loadAsync("models/" + d.file + BUST)).scene); } catch (e) {} })()]));
   return Object.keys(LOADED);
 }
@@ -309,16 +328,25 @@ function tipOf(g) {
   return { front: -bb.min.z, y: lo < hi ? (lo + hi) / 2 : .034 };
 }
 export function gunModel(w, team = null, third = false) {
-  const L = third && !LITE ? LOADED3 : LOADED;   // third person: the light cut
+  const L = third ? LOADED3 : LOADED;   /* third person: the light cut (on a phone its copy with small maps, smallMaps) */
   if (w === "knife" && team && L.knifeE) w = "knifeE";   // each team's own knife
   if (w === "molotov" && team === 0 && L.incendiary) w = "incendiary";
   if (L[w]) { const g = new THREE.Group(); g.add(L[w].clone());
-    if (w === "usp") { const sil = new THREE.Group(); sil.name = "silencer"; sil.add(tube(.016, .15, MAT.black, .175, .04)); sil.add(tube(.017, .004, MAT.gunmetal, .1, .04)); g.add(sil); }   // the USP-S suppressor, on by default
-    else if (w === "m4") {   // the Maverick's silencer (2026-11-29), screwed on with right click: at its own muzzle, off by default
-      const T = SILTIP[w] || (SILTIP[w] = tipOf(g)), sil = new THREE.Group(); sil.name = "silencer"; sil.visible = false;
-      sil.add(tube(.021, .19, MAT.black, T.front + .085, T.y)); sil.add(tube(.023, .006, MAT.gunmetal, T.front + .005, T.y)); sil.traverse(o => { o.userData.nohand = true; }); g.add(sil); }   // nohand: the hands measure the gun as it was without it
+    if (w === "usp") g.add(uspSil());   // the USP-S suppressor, on by default
+    else if (w === "m4") maverickSil(g, (L === LOADED3 ? "3:" : "1:") + w);
     return g; }   // a holder: callers scale and turn it, the fit inside stays
-  return codeGun(w, third);
+  const g = codeGun(w, third);
+  if (w === "m4") maverickSil(g, "c:" + w);   /* the public build's Maverick takes its silencer too (2026-11-30: it had none to show) */
+  return g;
+}
+/* the silencers, each its own part named "silencer" (shown or hidden as it is on or off; the hands screw it on and off:
+   client/hands.js SILTURN). The Maverick's (2026-11-29), screwed on with right click: at its own muzzle, off by default;
+   nohand: the hands measure the gun as it was without it. SILTIP is kept per model (the code-built M4 is in the view until
+   the generated one loads: one cache for both put the generated gun's silencer at the code gun's muzzle) */
+function uspSil() { const sil = new THREE.Group(); sil.name = "silencer"; sil.add(tube(.016, .15, MAT.black, .175, .04)); sil.add(tube(.017, .004, MAT.gunmetal, .1, .04)); return sil; }
+function maverickSil(g, key) {
+  const T = SILTIP[key] || (SILTIP[key] = tipOf(g)), sil = new THREE.Group(); sil.name = "silencer"; sil.visible = false;
+  sil.add(tube(.021, .19, MAT.black, T.front + .085, T.y)); sil.add(tube(.023, .006, MAT.gunmetal, T.front + .005, T.y)); sil.traverse(o => { o.userData.nohand = true; }); g.add(sil);
 }
 function codeGun(w, third = false, pure = false) {
   if (VARIANT[w]) return variant(w, pure ? codeGun(VARIANT[w], third, true) : gunModel(VARIANT[w], 0, third));
@@ -369,7 +397,7 @@ function codeGun(w, third = false, pure = false) {
     add(profile([[-.07, .002], [-.018, .002], [-.035, -.108], [-.088, -.104]], .03, MAT.black));                                     // grip
     add(profile([[-.015, .0], [.035, .0], [.035, -.03], [-.015, -.03]], .008, MAT.black, .002));                                     // trigger guard
     add(box(.008, .012, .008, MAT.black, .09, .064)); add(box(.012, .01, .008, MAT.black, -.075, .064));                            // sights
-    if (w === "usp") { add(tube(.016, .15, MAT.black, .175, .04)); add(tube(.017, .004, MAT.gunmetal, .1, .04)); }                   // suppressor
+    if (w === "usp") add(uspSil());                                                                                                  // suppressor, its own part (it comes off)
   } else if (w === "deagle") {   // the heavy one: a long steel slide, a thick barrel, a big grip
     add(profile([[-.11, .024], [.15, .024], [.15, .074], [-.105, .074]], .034, MAT.steel));
     add(profile([[-.11, 0], [.15, 0], [.15, .024], [-.11, .024]], .03, MAT.gunmetal));
@@ -550,9 +578,10 @@ export function makeArms(sleeve, team = 0) {
     setWorld(S.hand, Qh);
     return { ext: best.ext, uln: best.uln, sup: best.sup, twist: twist * D, slid, cost: best.cost, E: best.E };
   }
-  // fingers: [[mcp, pip, dip] x index, middle, ring, pinky] (radians, + closes), thumb: [base in, base across, middle, tip]
+  // fingers: [[mcp, pip, dip, spread] x index, middle, ring, pinky] (radians, + closes; spread, optional, turns the finger
+  // sideways at its base: the trigger finger's lift into the guard), thumb: [base in, base across, middle, tip]
   function bend(S, fingers, thumb) {
-    S.fingers.forEach((ch, i) => { const a = fingers[i] || fingers; ch.forEach((b, j) => { if (b) b.quaternion.copy(rest.get(b)[1]).multiply(q1.setFromAxisAngle(XAX, (Array.isArray(a) ? a[j] : a) || 0)); }); });
+    S.fingers.forEach((ch, i) => { const a = fingers[i] || fingers; ch.forEach((b, j) => { if (!b) return; b.quaternion.copy(rest.get(b)[1]).multiply(q1.setFromAxisAngle(XAX, (Array.isArray(a) ? a[j] : a) || 0)); if (j === 0 && Array.isArray(a) && a[3]) b.quaternion.multiply(q1.setFromAxisAngle(ZAX, a[3])); }); });
     if (thumb) { const [t0, t1, t2, t3] = thumb, [b1, b2, b3] = S.thumb;
       if (b1) b1.quaternion.copy(rest.get(b1)[1]).multiply(q1.setFromAxisAngle(XAX, t0 || 0)).multiply(q2.setFromAxisAngle(ZAX, t1 || 0));
       if (b2) b2.quaternion.copy(rest.get(b2)[1]).multiply(q1.setFromAxisAngle(XAX, t2 || 0));

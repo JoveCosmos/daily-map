@@ -5,15 +5,26 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { setLite } from "../models.js";
-export const gltf = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);   // map files are meshopt-compressed, about 17x smaller
+/* every loaded model and map samples its textures anisotropically (2026-11-30): a floor or a wall seen at a slant kept its
+   detail instead of smearing; it costs no memory. Up to 8 (the GPU's limit if lower) */
+let ANISO = 1;
+const sharpen = s => { s.traverse(o => { const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; for (const m of ms) for (const k in m) { const t = m[k]; if (t && t.isTexture && t.anisotropy < ANISO) t.anisotropy = ANISO; } }); return s; };
+export const gltf = () => { const L = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), la = L.loadAsync.bind(L); L.loadAsync = (u, p) => la(u, p).then(g => { sharpen(g.scene); return g; }); return L; };   // map files are meshopt-compressed, about 17x smaller
 export const $ = id => document.getElementById(id), params = new URLSearchParams(location.search);
 export const AUTO = params.has("autoplay"), TEAM = ["ATLAS", "EMBER"], TEAMCOL = [0x4f86d9, 0xd09440];
 
 /* ── renderer ────────────────────────────────────────────────────────────────── */
-export const renderer = new THREE.WebGLRenderer({ antialias: devicePixelRatio < 1.5, powerPreference: "high-performance" });   // dense screens need no multi-sampling
+/* phones (2026-11-30): multi-sampled edges and up to twice the page's pixels. They drew 1.25 pixels a page pixel without
+   antialiasing (990 x 450 stretched over a 2376 x 1080 screen: soft and jagged at once), and the frame-rate steps took
+   it down to 0.75 for good after any loading hitch; the steps go both ways now (game.js quality). A phone's GPU resolves
+   the samples in its tiles, so the edges cost little */
+export const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 export const PHONE = matchMedia("(pointer: coarse)").matches || new URLSearchParams(location.search).has("touch");
 setLite(PHONE || new URLSearchParams(location.search).has("lite"));   // phones load the light cut of every model (models.js)
-renderer.setPixelRatio(Math.min(devicePixelRatio, PHONE ? 1.25 : 1.5)); renderer.setSize(innerWidth, innerHeight);
+export const PR_TOP = Math.min(devicePixelRatio, PHONE ? 2 : 1.5);
+renderer.setPixelRatio(PR_TOP); renderer.setSize(innerWidth, innerHeight);
+ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+export { ANISO, sharpen };
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = !PHONE;   // phones: no shadow pass at all
  renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false;   // redrawn 20 times a second, in render()

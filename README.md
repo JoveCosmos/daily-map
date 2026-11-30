@@ -17,13 +17,16 @@ the menu for modes).
 - **CS weapons and their feel:** 32 items with CS:GO's damage, armour penetration and range falloff: pistols (Glock-18,
   USP-S, P250, Five-SeveN, Tec-9, CZ75-Auto, Desert Eagle), SMGs (MP9, MAC-10, MP7, UMP-45, P90), shotguns (Nova,
   XM1014), rifles (Galil AR, FAMAS, AK-47, M4A4, M4A1-S, SG 553, AUG, SSG 08, AWP), the Negev, the Zeus x27, the knife.
-  A spray pattern per gun (a held spray walks all of it, at the gun's own rate of fire), spread that builds while spraying and recovers, tagging, wallbangs through thin walls, head,
+  Every gun its own hand-made spray pattern, none a copy of another's (a held spray walks all of it, at the gun's own
+  rate of fire, through the whole magazine: the P90's 50 rounds too), spread that builds while spraying and recovers, tagging, wallbangs through thin walls, head,
   chest, stomach, arm and leg zones, CS armour and helmets, burst fire on the Glock and FAMAS.
-  Each gun handles in its own way (spray recovery, how the view settles, the gun's kick, climb, twist and flash), and
+  Each gun handles in its own way (spray recovery, how the view settles, the gun's kick, climb, twist, weight, flash and
+  synthesized voice), and
   the drawn guns have their own recorded shots: a deep, barking AK, a lean, cracking M4, a suppressed USP-S.
   Every gun is one data record (`weapons.js`): ballistics, spread, recoil, feel, sound and look. Reloads can be
   cancelled as in CS (the magazine counts when it seats), a landing costs accuracy, taps recover faster than sprays,
-  right click screws a silencer on the M4A4 (and off the USP-S and M4A1-S): quieter, no tracer, steadier, less reach.
+  right click screws a silencer on the M4A4 (and off the USP-S and M4A1-S): the support hand takes it from the belt and
+  screws it to the muzzle, a click a stroke; quieter, no tracer, steadier, less reach.
   Each gun has its own muzzle flash, tracers every few rounds, and a Web Audio synthesizer can make every shot.
 - **Grenades:** HE, flashbang, smoke, molotov and decoy, thrown, lobbed or bounced with real physics. Smoke blocks sight
   (for bots and for what the server sends), fire burns for 7 seconds and smoke puts it out.
@@ -33,7 +36,9 @@ the menu for modes).
   it), Gun Game (every kill hands you the next gun) and a daily challenge (8 kills against bots, fastest time wins, share
   your result), and a shooting range: every gun free, targets at 5 to 50 m that never shoot back, your accuracy,
   headshots, damage by zone and time to kill on screen, a reaction drill, the gun's spray pattern on a wall, a sound
-  test, and every model laid out on a table (open it holding one gun with `?range=ak`). Each starts from its card in
+  test (on a phone: the Range and Buy buttons), every model laid out on a table (open it holding one gun with `?range=ak`), and a grenade yard at the far end:
+  a ring for each grenade (two smokes, a pop flash, a molotov, an HE) showing where to look, which click and where it
+  lands, and after each throw from a ring whether it was on the mark or how far off and why. Each starts from its card in
   the menu, set up in one popup: your side, bots, their skill, freeze time.
   In the round modes everything is bought or taken from the dead, as in CS; the map's pickups (guns, armour, health,
   ammunition) belong to the respawn modes.
@@ -50,7 +55,7 @@ the menu for modes).
   counter-strafe, crouch into bursts, jump, spray and pull against the recoil; they hear shots, runs and landings), and
   strafe, take cover, flank, buy, use grenades, plant, retake and defuse; a radar;
   team chat, radio calls and pings; a damage report and assists; private rooms with a 4-letter code; a leaderboard per
-  map; recorded gun sounds heard in 3D, with echo from the surroundings, bullets that crack and whiz past; real models for the AK-47, M4 and Desert Eagle held in rigged first-person arms, the hands gripping each gun where its own shape says (grip, trigger, handguard, magazine), pistols held two-handed with the thumbs forward, other players' hands on the same grips; a thin outline of the team's colour round every living fighter; spent cases thrown from each gun's own ejection port, tracers, sparks and bullet holes by calibre; touch controls on phones; settings (CS-scale sensitivity, FOV, volume, crosshair, weapon finish on every gun).
+  map; recorded gun sounds heard in 3D, with echo from the surroundings, bullets that crack and whiz past; real models for the AK-47, M4 and Desert Eagle held in rigged first-person arms, the hands gripping each gun where its own shape says (grip, trigger, handguard, magazine), the trigger finger inside the guard on the trigger and the other fingers round the grip, pistols held two-handed with the thumbs forward, other players' hands on the same grips; a thin outline of the team's colour round every living fighter; spent cases thrown from each gun's own ejection port, muzzle flashes and tracers from each gun's own muzzle, sparks and bullet holes by calibre; touch controls on phones, drawn sharp there (up to twice the page's pixels, antialiased, the map's full texture, steps down and back up with the frame rate); settings (CS-scale sensitivity, FOV, volume, crosshair, weapon finish on every gun).
 
 ## Run it
 
@@ -133,9 +138,10 @@ vendor/                 three.js, three-mesh-bvh, spark
 ## Controls
 
 WASD move, mouse aim and fire, Space jump, C crouch, Shift walk, R reload, 1 primary, 2 pistol, 3 knife (twice for the
-Zeus), 4 grenades, 5 the bomb, Q last weapon, right click zoom (lob a grenade, burst on the Glock and FAMAS), E pick up or
-defuse, F inspect, B buy, Y and U chat, Z radio, middle click mark a spot, Tab scores, K respawn if stuck. Phones get a
-touch stick and buttons for all of it.
+Zeus), 4 grenades, 5 the bomb, Q last weapon, right click zoom (lob a grenade, burst on the Glock and FAMAS, the
+silencer on the M4A4, M4A1-S and USP-S), E pick up or defuse, F inspect, B buy, Y and U chat, Z radio, middle click mark
+a spot, Tab scores, K respawn if stuck. Phones get a touch stick and buttons for all of it (the Zoom button reads
+Silencer on the guns that have one).
 
 ## License
 

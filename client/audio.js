@@ -140,12 +140,15 @@ class GunSynth {
   }
 }
 /* the silencer going on or off (2026-11-29): the threads' quick metal ticks, rising as it screws on (falling as it comes
-   off), over most of the time it takes, and a seating knock at the end of screwing on */
-function silencerSound(on, secs) { if (!AC) return; const n = 7, span = secs * .8 * 1000;
-  for (let i = 0; i < n; i++) setTimeout(() => { if (!AC) return; const t = AC.currentTime, f = on ? 2600 + i * 260 : 4200 - i * 260;
+   off), and a knock as it seats (a lighter one as it comes free). plan (2026-11-30): the shares of the turn where the
+   hand's strokes turn it and where it seats or comes free (client/hands.js silTicks); without one, spread over most of it */
+function silencerSound(on, secs, plan = null) { if (!AC) return; const n0 = 7, span = secs * .8 * 1000;
+  const when = plan ? plan.ticks.map(k => k * secs * 1000) : Array.from({ length: n0 }, (_, i) => 120 + i * span / n0), n = when.length;
+  when.forEach((ms, i) => setTimeout(() => { if (!AC) return; const t = AC.currentTime, f = on ? 2600 + i * 1820 / n : 4200 - i * 1820 / n;
     const o = AC.createOscillator(), g = AC.createGain(); o.type = "triangle"; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.08, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + .03);
-    o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }, 120 + i * span / n + Math.random() * 40);
-  if (on) setTimeout(() => clack(.45, 1500), span + 160); }
+    o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }, ms + Math.random() * 25));
+  if (plan) setTimeout(() => clack(on ? .45 : .25, on ? 1500 : 2300), plan.click * secs * 1000);   // seated, or free of the threads
+  else if (on) setTimeout(() => clack(.45, 1500), span + 160); }
 function gunSound(w, vol = 1, near = true, sil = false) { const t = TONE[w] || TONE.ak; const W1 = WEAPONS[w] || {};
   if (W1.nade || W1.c4) return;
   if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   /* the air, then the real blade (SOUNDS.md) */

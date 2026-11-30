@@ -24,7 +24,10 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   build-up), `recoil` (the spray pattern, recovery after a tap and after a spray), `feel` (the viewmodel's springs, FOV
   punch, shake, bob), `audio` (the recorded clip and the synthesizer's voice), `visuals` (flash shape, tracer every Nth
   round, case calibre) and an optional `silencer`. A class template (`CLASSES`: pistol, smg, rifle, sniper, shotgun,
-  heavy) fills what a gun leaves out; `TEMPLATE` shows every field. `flatten()` gives `sim.js` the flat `WEAPONS` table
+  heavy) fills what a gun leaves out; `TEMPLATE` shows every field. Every gun has its own hand-made spray pattern
+  (`PATTERNS`; a held spray stays on the last entry, so an automatic gun's pattern runs its whole magazine) and its own
+  handling, flash and synthesized voice: feeltest fails a pattern that is another's scaled, mirrored or shared, and two
+  guns of one class that feel alike. `flatten()` gives `sim.js` the flat `WEAPONS` table
   the rest of the code reads. **The order of `PROFILES` is the weapon's id on the wire (`WIDS`): append, never reorder.**
   A reload counts the new magazine when it seats (`phases.in`), so switching away after that keeps it (CS's reload
   cancel). The silencer state is `pflip`/`sflip` (the primary or pistol turned away from its default) and `silAt`
@@ -52,8 +55,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   Ember spawned around it, set loadouts in `rtKit`, no buying), Gun Game (`LADDER`, `ggKit`, `ggLevel`;
   no pickups or drops), the daily challenge (`MODES.dc`, solo against four bots) and the shooting range (`MODES.range`,
   `RANGE`: one player on a code-built map, `rangeParts` in sim.js and `maps/range.json`; seven targets that never shoot,
-  `dummyTick`; every buy free; endless ammunition, `rangeRefill`; the panel's switches arrive as `{t: "range"}`; the
-  reaction drill, `rangeDrill`) live in `server.js`; `DMLIKE` and
+  `dummyTick`; every buy free; endless ammunition, `rangeRefill`; the panel's switches arrive as `{t: "range"}`, and
+  `{t: "range", go: "yard"|"line"}` moves the player; the reaction drill, `rangeDrill`; the grenade yard's lineups,
+  `YARD`, solved once at start with the real grenade physics by `yardLineups` and sent in the welcome, a throw from a
+  ring judged in client/range.js when its grenade goes off, which is why grenades going off, smokes, fires and fizzles
+  name their thrower, `by`) live in `server.js`; `landing()` is the grenade flight shared by the bots' aim and the
+  lineups (a molotov still in the air at 2 s goes out unless a floor is within 3 m under it); `DMLIKE` and
   `COMP` group them, and `game.js` mirrors that with `dmLike()` and `compLike()`; grenades fly there too (`tickNades`), and clients only draw what each snapshot
   lists (grenades, smokes, fires). The buy prices are kept in two places, `PRICE` in `server.js` and in `client/comp.js`: change
   both.
@@ -73,7 +80,14 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   parts at the reload sounds (`RELOAD`), the arms scaled by what is held (`MOUNT`). A pistol is held thumbs forward
   (`HAND.sup`): the support hand closes on the shooting hand's fingers as well as the grip (`fingerCaps`, `avoid`), and
   goes down a few millimetres where the trigger guard is in its index's way (a finger that touches before it bends stays
-  straight). Other players' hands take their wrists' places from the same measured grip and handguard (`thirdGrips`,
+  straight). The trigger: `guardOf` reads the trigger guard's opening off the gun's side (a sideways ray every 3 mm
+  round the grip's top, hit or miss, so a mesh that is not closed cannot fool it), the shooting hand's height and reach
+  are checked against that opening, and the trigger finger tries many starts and keeps the one that meets the blade.
+  Grips the rays along the gun misread (raked into the stock, or behind a magazine) are found again on that side
+  picture (`sideGrip`). The silencer is screwed on and off by the support hand (`SILTURN`, in shares of the turn's
+  time from weapons.js; `silPhase`, `placeSil` moves the real part): **a gun's silencer must be its own object named
+  `silencer`** (`silOf` measures it as a tube in the gun's frame), and a gun built on another does not carry its base's.
+  Other players' hands take their wrists' places from the same measured grip and handguard (`thirdGrips`,
   `setGrips`; the fighters' hands are not turned, they have no fingers). Every fighter's body gets
   a thin edge of its team's colour (`RIM`, `rimmed`): a copy of the body material per fighter on one shared shader, built
   on the smooth normal (the cloth's normal maps lit the whole body), switched by `sd.rim(0..1)`, which goes out as the
@@ -82,7 +96,10 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   one instanced mesh a kind, 16 on phones, 40 on desktop), the tracer (`TRACE`) and the hole, dust and sparks (`HIT`).
   Bolt and pump guns throw their case when the bolt comes back (`CYCLE`), the rest at the shot. The case leaves the gun's
   own ejection port, measured off its mesh with the grip (`ejectPort`, `portOf`), wherever that gun is that moment: the
-  one in your hands, or the one in the shooter's (`gun()` on a fighter).
+  one in your hands, or the one in the shooter's (`gun()` on a fighter). The muzzle flash, the muzzle light and the
+  tracer start at the gun's own muzzle the same way (client/viewmodel.js `measureTip`, `tipFor`; your gun as posed that
+  frame, `tipCam`; the silencer's end while it is on): a fixed point in front of the camera left the flash hanging off a
+  kicking gun, and other players' flashes floated in front of their eyes.
 - **The map switch is for testing.** With `MAP_SKIP=1` an arrow by the menu's "Next:" moves the public room on now
   (`/skipmap`). It is off by default: anyone could empty the public room with it every 5 seconds.
 - **One way into a game.** The menu shows a card per mode (`#mgrid`); a card opens the setup popup (`#msetup`, `msOpen`)
@@ -104,7 +121,8 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   replayed echo sounded like a drum machine).
   Anything with a place in the world plays through `at(pos, fn)`, which pans it, muffles it behind walls, delays it by
   distance and sends it to the echo; `probeEnv` sets the echo from how enclosed the listener is.
-- **Maps** (`maps/<id>.json`) point to a visual mesh, a phone visual and a collision mesh, plus a scale. The server
+- **Maps** (`maps/<id>.json`) point to a visual mesh, a phone visual (fewer triangles, the same UVs), the visual's
+  texture as its own file for phones (`visualTex`) and a collision mesh, plus a scale. The server
   loads every map in its list once; the public room rotates through `maps/rotation.json`.
 - **A generated map's light is painted into its texture** (soft daylight, shade under awnings, dark corners). Its files
   leave metalness unset, which glTF reads as fully metal, so drawn with the file's own material a map is rough metal lit
@@ -176,7 +194,14 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   there for good. A human is not stopped by a teammate bot (the server's `othersOf`, the page's `blockers()`); the bot's
   own turn shoves it aside. Bots are still blocked by everyone.
 - **Phones are a different machine.** They load a lighter visual (`visualMobile`), start without shadows, and judge
-  performance by real frame time. Test touch in landscape: a look-drag that starts on a button presses it.
+  performance by real frame time. Everything not in your own hands (other players' guns, floor guns and props, grenades
+  in flight) draws from a copy with its colour map redrawn at 256 px (`smallMaps` in models.js): a generated model's
+  512 px map each filled a phone's 40 MB budget in a Deathmatch. That memory went to the map: phones draw the light map
+  mesh in the computer's 2048 px texture (`visualTex`, `mapTex` in game.js). Phones draw up to 2 pixels a page pixel
+  (`PR_TOP`), every device multi-samples its edges, and every loaded texture is filtered anisotropically (`gltf()` in
+  client/core.js). `quality()` in game.js steps the pixel ratio (and a computer's shadows) down and back up by the frame
+  rate: two slow windows to go down, a loading hitch left out of its window, a step that did not help taken back, never
+  below 1 on a phone. It once only went down, and a loading hitch left phones at 0.75 for good: keep it two-way. Test touch in landscape: a look-drag that starts on a button presses it.
 - **The HUD ignores the pointer.** `#hud` has `pointer-events: none` so overlays never block play; a panel with
   buttons (buy, radio, vote) needs `pointer-events: auto`, and on phones a z-index above `#touch`, which comes later in
   the page and covers everything.
@@ -218,11 +243,15 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 
 - The shooting range is the test bench for a gun, a model or a sound: `?range=<gun id>` opens it holding that gun (the
   menu card "Shooting range" otherwise). Targets at 5 to 50 m, your numbers on screen, P for the panel: the gun's
-  sound beside you, far off and behind a wall, its spray pattern on the spray wall, every model on the table behind you.
+  sound beside you, far off and behind a wall, its spray pattern on the spray wall, every model on the table behind you,
+  and the grenade yard at the far end (the panel's "To the grenade yard"): a ring per grenade, and a note on each throw.
+  Phones open the panel with a Range button and buy with Buy. Range targets never fire, so they never lose the 2 s of
+  spawn protection a firing bot loses: the range takes it off them (a drill target is up for 1.6 s).
 - `node server/feeltest.mjs`: the weapons and movement in `sim.js` against CS's numbers (damage and armour, spray and
   recovery, tap against spray, tagging, falloff, wallbangs, bursts, the Zeus, landing and bunny hops, landing spread,
-  reload phases and reload cancel, the silencer, the AK's one-tap and the M4A4's two hits through a helmet; a held spray and the rate of fire
-  through `weapon()` tick by tick; steps, ramps, rough floors, ledges, the counter-strafe) and that prediction replays
+  reload phases and reload cancel, the silencer, the AK's one-tap and the M4A4's two hits through a helmet; every gun's
+  own pattern, handling and flash; a held spray and the rate of fire
+  through `weapon()` tick by tick, every automatic gun through its whole magazine; steps, ramps, rough floors, ledges, the counter-strafe) and that prediction replays
   exactly. No server needed.
 - The first-person hands: `node --experimental-websocket tools/handlab.mjs [game dir] [out dir] [guns]` poses the arms on each gun as the game does and
   saves six views at rest plus an eye-view strip of the draw, the reload and the inspect, with each wrist's bend in

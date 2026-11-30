@@ -190,7 +190,7 @@ function spawnAt(e) {
   for (const n of NADES) s.nades[n] = n === "decoy" ? 0 : 1; s.zeus = false;                // and a full set of grenades (no decoy)
   s.yaw = spawnYaw(s.pos, W.nodes[W.spawn[1 - e.team][0] ?? 0].p); s.pitch = 0;
   if (RANGE) rangeKit(e);
-  e.respawnAt = 0; e.spawned = time; e.protect = time + PROTECT; e.dmgBy = new Map(); e.blindUntil = 0; e.spawnP = s.pos.clone(); e.spawnN = (e.spawnN || 0) + 1;   // the client turns to the spawn facing once per new spawnN
+  e.respawnAt = 0; e.spawned = time; e.protect = RANGE && e.bot ? 0 : time + PROTECT; e.dmgBy = new Map(); e.blindUntil = 0; e.spawnP = s.pos.clone(); e.spawnN = (e.spawnN || 0) + 1;   // the client turns to the spawn facing once per new spawnN; the range's targets have no spawn protection (a bot loses it by firing, and they never fire: each stood 2 s untouchable after it came back, and a drill's target, up 1.6 s, could not be hit at all)
   if (e.bot) { e.mode = null; e.coverCd = 0; e.phase = null; e.phaseEnd = 0; e.burstLeft = 0; e.pauseUntil = 0; e.stuckT = 0; e.heard = null; e.heardGo = false; e.ao0 = null; e.wob = null; e.lastKnown = null; e.path = W.astar(n.i, W.spawn[1 - e.team][(Math.random() * W.spawn[1 - e.team].length) | 0] ?? n.i); e.pi = 0; e.seen = 0; e.target = null; }
   if (GG) ggKit(e);
   events.push({ k: "spawn", id: e.id });
@@ -199,7 +199,7 @@ function spawnAt(e) {
    player (7 of them: 5, 10, 10, 25 and 50 m down the middle lane, two strafing on the left at 15 and 30 m); they hold the
    player's gun (to see it in other hands), wear armour and a helmet unless switched off, never shoot, and are back a
    second after they fall. RG: the player's switches, sent from the range panel */
-const RANGE_AT = new THREE.Vector3(0, 0, 1.5), RANGE_SPOTS = [[0, -5, 0, "5 m"], [-1.6, -10, 0, "10 m"], [1.6, -10, 0, "10 m"], [0, -25, 0, "25 m"], [0, -50, 0, "50 m"], [-9, -15, 3, "15 m moving"], [-9, -30, 4, "30 m moving"]];
+const RANGE_AT = new THREE.Vector3(0, 0, 1.5), RANGE_YARD = new THREE.Vector3(-9, 0, -51), RANGE_SPOTS = [[0, -5, 0, "5 m"], [-1.6, -10, 0, "10 m"], [1.6, -10, 0, "10 m"], [0, -25, 0, "25 m"], [0, -50, 0, "50 m"], [-9, -15, 3, "15 m moving"], [-9, -30, 4, "30 m moving"]];
 const RG = { armor: true, strafe: true, inf: true, drill: false, gun: WEAPONS[opts.gun] && WEAPONS[opts.gun].slot === "p" ? opts.gun : WEAPONS[opts.gun] && WEAPONS[opts.gun].slot === "s" ? opts.gun : "ak" };
 function rangeKit(e) {
   const s = e.s;
@@ -318,7 +318,7 @@ function damage(v, by, dmg, head, pen, part, Wp, wid, fl = {}) {
   if (v.bot && !v.seen && by !== v && by.s) botSees(v, by);   // shot: it turns on whoever did it
   if (v.s.hp <= 0 && v.s.alive) { if (GG) {} else if (v.s.prim) dropWeapon(v.s.prim, v.s.pos, ...held(v.s, v.s.prim)); else if (COMP && v.s.sec) { dropWeapon(v.s.sec, v.s.pos, ...held(v.s, v.s.sec)); v.s.sec = null; }   // CS: the primary, or the pistol if none
      v.s.prim = null; v.s.cock = 0; v.s.alive = false; v.deaths++; if (by !== v) by.kills += by.team === v.team ? -1 : 1;   // a team kill costs a kill
-     v.respawnAt = DMLIKE ? time + (RANGE ? (RG.drill ? 0 : 1) : RESPAWN) : 0; if (DMLIKE && by.team !== v.team) G.sc[by.team]++; if (SLOT != null) { if (!by.bot && by.team !== v.team) boardHit(SLOT, MAP_ID, by.name, 1, 0); if (!v.bot) boardHit(SLOT, MAP_ID, v.name, 0, 1); }
+     v.respawnAt = DMLIKE ? (RANGE && RG.drill && v.bot ? 0 : time + (RANGE ? 1 : RESPAWN)) : 0; /* the drill keeps a fallen target down until it pops it again (time + 0 stood it straight back up at its mark) */ if (DMLIKE && by.team !== v.team) G.sc[by.team]++; if (SLOT != null) { if (!by.bot && by.team !== v.team) boardHit(SLOT, MAP_ID, by.name, 1, 0); if (!v.bot) boardHit(SLOT, MAP_ID, v.name, 0, 1); }
      // an assist, as CS counts it: another enemy of the victim who did 41 or more this life, or whose flash has it blind
      let as = null, fa = 0;
      for (const [aid, d] of v.dmgBy) { const a = ents.get(aid); if (aid !== by.id && a && a.team !== v.team && d >= 41 && (!as || d > v.dmgBy.get(as.id))) as = a; }
@@ -388,16 +388,25 @@ function botAim(b, kind, T) {
   const s = b.s, y0 = s.yaw, p0 = s.pitch, e = eyePos(s), yaw = Math.atan2(-(T.x - e.x), -(T.z - e.z)); let best = null;
   s.yaw = yaw;
   for (const str of [1, .5, 0]) for (let pt = -.35; pt <= 1.1; pt += .12) {
-    s.pitch = pt; const g = { ...throwFrom(W, s, str), rest: false }; let at = null;
-    for (let k = 0; k < 64 * 6; k++) { const h = nadeStep(W, g), age = k * DT;
-      if (kind === "molotov" && h && h.normal.y > .7) { at = h.point; break; }
-      if ((kind === "he" || kind === "flash") && age >= NADE.fuse[kind]) { at = g.p.clone(); break; }
-      if (kind === "smoke" && g.rest) { at = g.p.clone(); break; }
-      if (g.p.y < W.bounds.min.y - 4) break; }
+    s.pitch = pt; const at = landing(s, kind, str);
     if (!at) continue; const err = at.distanceTo(T);
     if (!best || err < best.err) best = { yaw, pitch: pt, str, err, at };
   }
   s.yaw = y0; s.pitch = p0; return best;
+}
+/* the point that counts for a grenade thrown by s as it stands, with strength str, flown with the real physics; null if
+   it leaves the map, is still going after 6 s, or is a molotov still in the air at its 2 s with no floor 3 m under it
+   (it goes out there: bots' molotovs aimed high had not counted on it, 2026-11-30) */
+const DOWN = new THREE.Vector3(0, -1, 0);
+function landing(s, kind, str) {
+  const g = { ...throwFrom(W, s, str), rest: false };
+  for (let k = 0; k < 64 * 6; k++) { const h = nadeStep(W, g), age = k * DT;
+    if (kind === "molotov" && h && h.normal.y > .7) return h.point;
+    if (kind === "molotov" && age >= NADE.fuse.molotov) { const f = W.first(g.p, DOWN, 3); return f ? f.point : null; }
+    if ((kind === "he" || kind === "flash") && age >= NADE.fuse[kind]) return g.p.clone();
+    if (kind === "smoke" && g.rest) return g.p.clone();
+    if (g.p.y < W.bounds.min.y - 4) return null; }
+  return null;
 }
 /* grenade lineups (2026-11-17): for each bomb site, up to two smokes that land on it, thrown standing still from the
    attackers' way in (11 to 26 m out), found with the real grenade physics; once per map, shared by its rooms, sent in
@@ -415,6 +424,27 @@ function lineups(budget = 600) {
     }
   }
   log(`lineups for ${MAP_ID}: ${out.length} found in ${Date.now() - t0} ms`); return (W.lineups = out);
+}
+/* the range's grenade yard (2026-11-30): a lineup for each grenade, set by hand round the yard's wall and crates, sent in
+   the welcome as the Competitive smokes are: [name, grenade, where to stand (x, z), the throw (1 left click, .5 both
+   buttons, 0 right click), the mark: where a smoke settles, a flash or HE goes off, a molotov catches]. Each aim is solved
+   once with the real physics, finer than a bot's (1/100 then 1/2000 of a radian of pitch, straight at the mark); half a
+   degree off the aim moves the landing 0.1 to 0.5 m. One that misses its mark by more than a metre is left out */
+const YARD = [["Smoke behind the wall", "smoke", 0, -56, 1, [0, 0, -79]], ["Smoke into the gap", "smoke", -13, -56, .5, [-6.5, 0, -75]],
+  ["Flash over the wall", "flash", 0, -63, .5, [0, 4, -77.5]], ["Molotov behind the crate", "molotov", -9, -62, 1, [5, 0, -72.2]],
+  ["HE over the crate", "he", -5, -63, 0, [-6, .3, -68.5]]];
+function yardLineups() {
+  if (W.yard) return W.yard; const out = [], t0 = Date.now(), s = newPlayer();
+  for (const [name, kind, x, z, str, mark] of YARD) {
+    const T = new THREE.Vector3(...mark); s.pos.set(x, 0, z); s.vel.set(0, 0, 0); s.duck = 0; s.alive = true; s.w = kind;
+    const e = eyePos(s); s.yaw = Math.atan2(-(T.x - e.x), -(T.z - e.z)); let best = null;
+    const fly = pt => { s.pitch = pt; const at = landing(s, kind, str); const err = at ? at.distanceTo(T) : 1e9; if (at && (!best || err < best.err)) best = { pitch: pt, err, at }; };
+    for (let pt = -.35; pt <= 1.2; pt += .01) fly(pt);
+    if (best) { const p0 = best.pitch; for (let pt = p0 - .01; pt <= p0 + .01; pt += .0005) fly(pt); }
+    if (best && best.err < 1) out.push({ name, kind, p: P3(s.pos), yaw: +s.yaw.toFixed(4), pitch: +best.pitch.toFixed(4), str, land: P3(best.at) });
+    else log(`yard: ${name} misses its mark (${best ? best.err.toFixed(2) + " m" : "no throw lands"}), left out`);
+  }
+  log(`yard lineups: ${out.length} of ${YARD.length} in ${Date.now() - t0} ms`); return (W.yard = out);
 }
 function botThrow(b, kind, T, maxErr, why) {
   const s = b.s; if (!(s.nades[kind] > 0) || time < (b.nadeCd || 0) || Math.random() > BD.nade) return false;
@@ -646,9 +676,9 @@ function tickPickups() {
 const P3 = v => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)], hurts = (by, v) => v === by || FF || v.team !== by.team;
 const inSmoke = p => SMOKES.some(c => c.p.distanceTo(p) < NADE.smokeR);
 function ignite(g, p) {
-  if (inSmoke(p)) { events.push({ k: "fizzle", p: P3(p) }); return; }
+  if (inSmoke(p)) { events.push({ k: "fizzle", p: P3(p), by: g.by.id }); return; }
   FIRES.push({ id: ngId++, p: p.clone(), until: time + NADE.fireTime, by: g.by, next: time });
-  events.push({ k: "fire", p: P3(p) });
+  events.push({ k: "fire", p: P3(p), by: g.by.id });
 }
 function detonate(g) {
   const W0 = WEAPONS[g.kind], up = g.p.clone(); up.y += .1;
@@ -656,23 +686,23 @@ function detonate(g) {
     for (const v of ents.values()) { if (!v.s.alive || !hurts(g.by, v)) continue;
       const c = v.s.pos.clone(); c.y += 1; const dist = c.distanceTo(g.p);
       if (dist < W0.radius && W.clear(up, c)) damage(v, g.by, W0.dmg * (1 - dist / W0.radius), false, false, "body", W0, "he"); }
-    events.push({ k: "boom", n: 0, p: P3(g.p) });
+    events.push({ k: "boom", n: 0, p: P3(g.p), by: g.by.id });
   } else if (g.kind === "flash") {
     for (const v of ents.values()) { if (!v.s.alive) continue;
       const e = eyePos(v.s), dist = e.distanceTo(g.p); if (dist > 30 || !W.clear(up, e) || smoked(up, e)) continue;
       const dot = viewDir(v.s.yaw, v.s.pitch).dot(g.p.clone().sub(e).normalize()), facing = dot >= .5 ? 1 : dot >= -.2 ? .55 : .2;
       const dur = 4.9 * facing * (.35 + .65 * clamp(1 - dist / 30, 0, 1));
       if (dur > .25) { v.blindUntil = time + dur; v.blindBy = g.by.id; events.push({ k: "flashed", id: v.id, by: g.by.id, d: +dur.toFixed(2) }); } }
-    events.push({ k: "boom", n: 1, p: P3(g.p) });
+    events.push({ k: "boom", n: 1, p: P3(g.p), by: g.by.id });
   } else if (g.kind === "smoke") {
     const c = { id: ngId++, p: g.p.clone(), until: time + NADE.smokeTime }; c.p.y += 1.2; SMOKES.push(c);
     for (let i = FIRES.length - 1; i >= 0; i--) if (FIRES[i].p.distanceTo(c.p) < NADE.smokeR + NADE.fireR) { events.push({ k: "fizzle", p: P3(FIRES[i].p) }); FIRES.splice(i, 1); }
-    events.push({ k: "smoke", p: P3(c.p) });
+    events.push({ k: "smoke", p: P3(c.p), by: g.by.id });
   } else if (g.kind === "decoy") {   // CS's decoy: fakes its thrower's gun for 15 s, and shows on the enemy's radar as a player
     DECOYS.push({ id: ngId++, p: g.p.clone(), until: time + NADE.decoyTime, next: time + .4, by: g.by, w: g.by.s.prim || g.by.s.sec || "glock" });
   } else if (g.kind === "molotov") {
     const h = W.first(g.p, new THREE.Vector3(0, -1, 0), 3);
-    if (h) ignite(g, h.point); else events.push({ k: "fizzle", p: P3(g.p) });
+    if (h) ignite(g, h.point); else events.push({ k: "fizzle", p: P3(g.p), by: g.by.id });
   }
 }
 function tickNades() {
@@ -1078,7 +1108,7 @@ function roster() {
     const e = addEntity(name, team, false, ws); e.joinedAt = time; e.fin = Math.max(0, FINISHES.indexOf(String(fin || "")));
     balanceBots(); emptySince = 0;
     if (DC) { G.ph = "freeze"; G.until = time + 3; G.dcStart = 0; e.kills = e.deaths = 0; e.dcHs = 0; e.protect = time + 4; }
-    ws.send(JSON.stringify({ t: "w", id: e.id, team: e.team, map: MAP_ID, tick, tm: time, rate: TICK, room: code, title, mode: MODE, radar: RADAR, sites: COMP ? SITES.map(x => [x.name, ...P3(x.p), x.r]) : [], ladder: GG ? LADDER : undefined, lineups: COMP && !RT ? lineups().filter(l => SITES.some(x => x.name === l.site)) : undefined }));
+    ws.send(JSON.stringify({ t: "w", id: e.id, team: e.team, map: MAP_ID, tick, tm: time, rate: TICK, room: code, title, mode: MODE, radar: RADAR, sites: COMP ? SITES.map(x => [x.name, ...P3(x.p), x.r]) : [], ladder: GG ? LADDER : undefined, lineups: COMP && !RT ? lineups().filter(l => SITES.some(x => x.name === l.site)) : RANGE ? yardLineups() : undefined }));
     roster(); log(`[${code}] join ${e.id} ${name} team ${e.team ? "Ember" : "Atlas"}`);
     ws0.on("message", raw0 => FAKE_LAG ? setTimeout(() => onMsg(raw0), FAKE_LAG) : onMsg(raw0));
     function onMsg(raw) {
@@ -1096,6 +1126,8 @@ function roster() {
       } else if (m.t === "fin" && FINISHES.includes(m.f)) { e.fin = FINISHES.indexOf(m.f); roster();
       } else if (m.t === "range" && RANGE) {   // the range panel's switches
         for (const k of ["armor", "strafe", "inf", "drill"]) if (typeof m[k] === "boolean") RG[k] = m[k];
+        if ((m.go === "yard" || m.go === "line") && e.s.alive) { const s = e.s, at = m.go === "yard" ? RANGE_YARD : RANGE_AT;   // the grenade yard's way in, or back to the line, facing down the range
+          s.pos.copy(at); s.vel.set(0, 0, 0); s.duck = 0; s.cock = 0; s.yaw = 0; s.pitch = 0; e.spawnN = (e.spawnN || 0) + 1; }
         for (const d of ents.values()) if (d.bot && d.s.alive) { d.s.armor = RG.armor ? 100 : 0; d.s.helmet = RG.armor; if (m.reset) { d.s.hp = 100; spawnAt(d); } }
         ws.send(JSON.stringify({ t: "rg", ...RG }));
       } else if (m.t === "u") {
@@ -1116,7 +1148,7 @@ function roster() {
            info: () => { const v = [...ents.values()]; return { code, title, map: MAP_ID, mapName: MAPS[MAP_ID].name, next: code === "DAILY" ? nextDaily() : null, board: SLOT != null ? boardTop(SLOT, 5) : undefined, past: SLOT != null ? boardPast(SLOT, 3) : undefined, mode: MODE, modeName: MODES[MODE].name, ff: FF, bots: v.filter(e => e.bot).length, humans: v.filter(e => !e.bot).length, bots: v.filter(e => e.bot).length, max: MAX_PLAYERS,
              ct: v.filter(e => !e.bot && e.team === 0).length, t: v.filter(e => !e.bot && e.team === 1).length }; },
            idle: () => emptySince && Date.now() - emptySince > 90000,
-           warm: () => COMP ? lineups(3000).length : 0 };   // at start (audit 2026-11-23): the smoke lineups found once per map, before anyone plays
+           warm: () => COMP ? lineups(3000).length : RANGE ? yardLineups().length : 0 };   // at start (audit 2026-11-23): the smoke lineups found once per map, before anyone plays
 }
 
 /* ── the rooms: one public room always open, others made with a short code and closed when empty ───────────── */
@@ -1188,6 +1220,7 @@ rooms.set("DAILY", createRoom("DAILY", dailyTitle(DAILY_LIST[dailyAt]), "dm", nu
 /* every map's sites, spawn sides and smoke lineups worked out before the server takes players (audit 2026-11-23): the
    first Competitive room on a map searched its lineups in the tick, and every room on the server froze for ~0.4 s */
 for (const id of ROTATION) if (WORLDS[id]) createRoom("WARM", "warm-up", "comp", [0, 0], false, id).warm();
+createRoom("WARM", "warm-up", "range", [0, 0], false, "range").warm();   // and the range's grenade yard
 function switchDaily() { const i = dailyIndex(); if (i === dailyAt) return; dailyAt = i; const id = DAILY_LIST[i], old = rooms.get("DAILY");
   rooms.set("DAILY", createRoom("DAILY", dailyTitle(id), "dm", null, false, id)); if (old) old.moveAll(MAPS[id].name); log(`daily map is now ${id}`); }
 setInterval(switchDaily, 5000);

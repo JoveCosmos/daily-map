@@ -6,21 +6,22 @@ import * as THREE from "three";
 import { World, C, block, GAIT, DT, U, DEG, clamp, newPlayer, move, weapon, eye, inaccuracy, standinParts, rangeParts, gltfGeometries, WEAPONS, WIDS, wpn, NADES, NADE, viewDir, silOn } from "./sim.js";
 import { mergeByMaterial, gunModel, soldier, MUZZLE, sleeveMaterial, applyFinish, FINISHES, loadGunModels, loadArms, makeArms, loadFighters, BUST, loadProps, propModel, wearKit } from "./models.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { gltf, $, params, AUTO, TEAM, TEAMCOL, renderer, PHONE, scene, camera, sun, TOUCH, nowS, pointerLock } from "./client/core.js";
+import { gltf, $, params, AUTO, TEAM, TEAMCOL, renderer, PHONE, PR_TOP, sharpen, scene, camera, sun, TOUCH, nowS, pointerLock } from "./client/core.js";
 import { silencerSound, dryFire, MG, audio, AC, OUT, at, tink, dest, CLIPS, playClip, deathSound, muffle, gunSound, SUBSONIC, whiz, crack, impactSound, swish, reloadSound, pinSound, bodyHit, headDink, dmgNum, clack, probeEnv, tickDmg, ENV } from "./client/audio.js";
 import { flashTex, dotTex, tracer, flashAt, puff, parts, decal, sparks, impact, ejectOther, ejectShell, muzzleLight, tickParts, tickShells, flyStreaks, tracers, streaks, sparkN, shells, decals } from "./client/fx.js";
 import { buyMenu, BUY, buyKey, onTap, beep, SITES_C, bombObj, setLineups, setSites, TMO, syncComp, itemName, drawBuy, tickComp, tickLineups, LU } from "./client/comp.js";
 import { radarMap, drawRadar } from "./client/radar.js";
 import { openChat, radioMenu, CHAT, sendRadio, sendPing, onTalk, chatLine, tickTalk, PINGS } from "./client/talk.js";
 import { setBlind, syncFx, fxVol, flashSound, boomSound, blindLeft, noiseHit, hurtFrom, smokeBetween, step, stepVol, tickFx, FX } from "./client/nades.js";
-import { initViews, rebuildViews, sleeve, gunTip, VIEW, gun, GUNPOS, muzzle, ARMS, poseArms } from "./client/viewmodel.js";
+import { initViews, rebuildViews, sleeve, gunTip, tipCam, tipFor, VIEW, gun, GUNPOS, muzzle, ARMS, poseArms } from "./client/viewmodel.js";
+import { silPhase, silTicks } from "./client/hands.js";
 import { KC, specNext, kcGot, hlGot, kcBegin, kcActive, kcEnd, spectating, kcCamera, kcBodies, specList } from "./client/killcam.js";
-import { RNG, isRange, rangeStart, rangeShot, rangeHit, rangePop, rangeKill, rangeTick, rangeToggle, rangeRg, rangeReload } from "./client/range.js";
+import { RNG, isRange, rangeStart, rangeShot, rangeHit, rangePop, rangeKill, rangeTick, rangeToggle, rangeRg, rangeReload, rangeThrow, rangeNade, rangeNote } from "./client/range.js";
 import { initMapLight, setMapLight, tickMapLight, ML } from "./client/maplight.js";
 
 let interp = .1; const ests = [];
 
-let PR = Math.min(devicePixelRatio, PHONE ? 1.25 : 1.5);
+let PR = PR_TOP;   /* the pixel ratio now (client/core.js PR_TOP to start; quality() moves it) */
 let shadowT = 0;
 /* ── the map's look (the server says which map; its collision comes from sim.js, the same on both ends) ──────── */
 function canvasTex(draw) { const c = document.createElement("canvas"); c.width = c.height = 256; draw(c.getContext("2d"), 256, 256); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
@@ -52,6 +53,12 @@ function standinLook(parts, deco0 = true) {   // deco0: the courtyard's wall cap
 }
 /* map download progress, shown on the menu while you wait (collision first, then the look) */
 let mapPct = 0; const prog = part => e => { if (e.total) { mapPct = Math.round((part ? 15 + 85 * e.loaded / e.total : 15 * e.loaded / e.total)); if (!connected && ws) $("load").textContent = "Loading the map " + mapPct + "%"; } };
+/* phones (2026-11-30): the light map mesh (15% of the triangles) wears the computer's 2048 px texture (maps/<id>.json
+   visualTex) instead of its own 1024 px one, which left every wall and floor soft on a phone's screen; both cuts come from
+   one source with the same UVs. The old map goes before it is ever drawn */
+function mapTex(root, t) { root.traverse(o => { const m = o.isMesh && o.material; if (!m || !m.map || m.map === t) return; const old = m.map;
+  t.flipY = old.flipY; t.colorSpace = old.colorSpace; t.wrapS = old.wrapS; t.wrapT = old.wrapT; t.channel = old.channel; t.anisotropy = Math.max(old.anisotropy, t.anisotropy); t.needsUpdate = true;
+  m.map = t; m.needsUpdate = true; old.dispose(); }); }
 /* today's map starts downloading the moment the menu opens, so Play is usually instant */
 let preload = null; const getMap = id => { if (!preload) preload = { id, p: loadMap(id) }; return preload.id === id ? preload.p : null; };
 async function loadMap(id) {
@@ -60,7 +67,8 @@ async function loadMap(id) {
   if (m.kind === "procedural") { const parts = (m.parts === "range" ? rangeParts : standinParts)(); scene.add(standinLook(parts, m.parts !== "range")); geoms = Object.values(parts).flat(); }
   else {
     const gl = await gltf().loadAsync("maps/" + m.collision + BUST, prog(0)); geoms = gltfGeometries(gl.scene, m);
-    if (m.visual) { const v = await gltf().loadAsync("maps/" + (TOUCH && m.visualMobile || m.visual) + BUST, prog(1)); vis = v.scene;   // phones get a lighter cut of the same world; its light: client/maplight.js
+    if (m.visual) { const mob = TOUCH && m.visualMobile, hiT = mob && m.visualTex ? new THREE.TextureLoader().loadAsync("maps/" + m.visualTex + BUST).catch(() => null) : null;   /* phones: the light mesh in the computer's texture, fetched beside it */
+      const v = await gltf().loadAsync("maps/" + (mob || m.visual) + BUST, prog(1)); vis = v.scene; const hi = hiT && await hiT; if (hi) mapTex(v.scene, hi);   // phones get a lighter cut of the same world; its light: client/maplight.js
       v.scene.position.set(...(m.offset || [0, 0, 0])); v.scene.quaternion.setFromEuler(new THREE.Euler(...(m.rotate || [0, 0, 0]).map(d => d * DEG), "XYZ")); v.scene.scale.setScalar(m.scale || 1); scene.add(v.scene); }
     if (m.sky) scene.background = new THREE.Color(m.sky);
   }
@@ -78,7 +86,7 @@ function label(text, col) {
   const c = document.createElement("canvas"); c.width = 256; c.height = 80; const g = c.getContext("2d"), tex = new THREE.CanvasTexture(c);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.scale.set(1.1, .34, 1); s.position.y = 2.05; s.renderOrder = 10;
   s.userData.draw = hp => { if (s.userData.hp === hp) return; s.userData.hp = hp; g.clearRect(0, 0, 256, 80);
-    g.font = "600 30px ui-sans-serif,system-ui,sans-serif"; g.textAlign = "center"; g.lineWidth = 6; g.strokeStyle = "rgba(0,0,0,.7)"; g.strokeText(text, 128, 36); g.fillStyle = col; g.fillText(text, 128, 36);
+    g.font = "600 30px ui-sans-serif,system-ui,sans-serif"; { const fw = g.measureText(text).width; if (fw > 244) g.font = `600 ${Math.floor(30 * 244 / fw)}px ui-sans-serif,system-ui,sans-serif`; }   /* a long text shrinks to fit */ g.textAlign = "center"; g.lineWidth = 6; g.strokeStyle = "rgba(0,0,0,.7)"; g.strokeText(text, 128, 36); g.fillStyle = col; g.fillText(text, 128, 36);
     if (hp != null) { g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(58, 52, 140, 14); g.fillStyle = hp > 60 ? "#5fd38a" : hp > 30 ? "#f2c14e" : "#ef5b4b"; g.fillRect(60, 54, 136 * Math.min(100, Math.max(0, hp)) / 100, 10); if (hp > 100) { g.fillStyle = "#7fb6ff"; g.fillRect(60, 54, 136 * (hp - 100) / 100, 10); } }
     tex.needsUpdate = true; };
   s.userData.draw(100); return s;
@@ -216,7 +224,7 @@ if (TOUCH) {
   const T = $("touch"), stick = $("stick"), knob = stick.firstElementChild, R = 50, SENS = .0052;
   let stickId = null, sx = 0, sy = 0; const look = new Map();   // touch id -> last x, y
   const press = (code, down) => { keys[code] = down; if (down && code === "KeyR") reloadQ = true; if (down && code === "KeyQ") slotQ = "q"; if (down && code === "Digit4") slotQ = "g"; if (down && code === "Digit2") slotQ = "s";
-    if (down && code === "Digit5") slotQ = "c"; if (down && code === "Digit3") slotQ = "k"; if (down && code === "KeyF" && me.alive) inspectT = 2.2; if (down && code === "KeyB" && GM && compLike(GM.m)) buyMenu(!BUY.open); if (down && code === "KeyZ") radioMenu(!CHAT.radio); };
+    if (down && code === "Digit5") slotQ = "c"; if (down && code === "Digit3") slotQ = "k"; if (down && code === "KeyF" && me.alive) inspectT = 2.2; if (down && code === "KeyB" && GM && (compLike(GM.m) || GM.m === "range")) buyMenu(!BUY.open); if (down && code === "KeyP" && isRange() && connected) rangeToggle(); if (down && code === "KeyZ") radioMenu(!CHAT.radio); };
   const setStick = (dx, dy) => { const m = Math.hypot(dx, dy), k = m > R ? R / m : 1; dx *= k; dy *= k; knob.style.transform = `translate(${dx}px,${dy}px)`;
     const t = R * .3; keys.KeyW = dy < -t; keys.KeyS = dy > t; keys.KeyA = dx < -t; keys.KeyD = dx > t; keys.ShiftLeft = m > t && m < R * .7; };
   T.addEventListener("touchstart", ev => { ev.preventDefault(); audio(); touchesSeen++;
@@ -380,7 +388,7 @@ function onSnap(m) {
     o.vis = vis !== 0;
     o.buf.push({ tm: m.tm, x, y: yy, z, yaw: yw, pitch: pt, duck: dk, alive: al, vx, vz, ga, air: air || 0 }); if (o.buf.length > 40) o.buf.shift();
     o.model.sd.setWeapon(WIDS[wi] || "ak", (roster.get(id) || {}).fin || "factory"); o.w = WIDS[wi] || "ak"; o.hp = hp; o.model.tag.userData.draw(hp ?? null);
-    { const gn = o.model.sd.gun && o.model.sd.gun(); if (gn) { if (gn.userData.sil === undefined) gn.userData.sil = gn.getObjectByName("silencer") || null; if (gn.userData.sil && sil != null) gn.userData.sil.visible = !!sil; } }   // their silencer as it is (an old server sends none)
+    o.sil = sil; { const gn = o.model.sd.gun && o.model.sd.gun(); if (gn) { if (gn.userData.sil === undefined) gn.userData.sil = gn.getObjectByName("silencer") || null; if (gn.userData.sil && sil != null) gn.userData.sil.visible = !!sil; } }   // their silencer as it is (an old server sends none)
     if (kt != null) wearKit(o.model.sd, kt === 1);   /* a defuse kit on their hip when they carry one (2026-11-30) */
   }
   // someone not in this update is out of sight (kept, hidden) or has left the room (removed once the roster drops them)
@@ -391,14 +399,15 @@ function onSnap(m) {
 /* this life's damage, given and taken, by player: the death card reports it (2026-11-14) */
 const LIFE = { given: new Map(), taken: new Map() };
 function onEvent(e) {
-  if (isRange()) { if (e.k === "hit") rangeHit(e); else if (e.k === "kill") rangeKill(e); else if (e.k === "pop") rangePop(e); }   // the range's numbers
+  if (isRange()) { if (e.k === "hit") rangeHit(e); else if (e.k === "kill") rangeKill(e); else if (e.k === "pop") rangePop(e); else if (e.by === myId && (e.k === "boom" || e.k === "smoke" || e.k === "fire" || e.k === "fizzle")) rangeNade(e); }   // the range's numbers, and where your grenade went
   if (e.k === "hit" && (e.by === myId) !== (e.id === myId)) { const b = e.by === myId ? LIFE.given : LIFE.taken, who = e.by === myId ? e.id : e.by, r = b.get(who) || { d: 0, n: 0 }; r.d += e.d; r.n++; b.set(who, r); }
   if (e.k === "spawn" && e.id === myId) { LIFE.given.clear(); LIFE.taken.clear(); }
   if (e.k === "shot" && e.id !== myId) { const a = new THREE.Vector3(...e.f), b = new THREE.Vector3(...e.t); const aw = WIDS[e.g] === "awp", Fo = WEAPONS[WIDS[e.g]] || {}, sil = !!e.s, sh0 = others.get(e.id);
     const nt = sh0 ? (sh0.shotsSeen = (sh0.shotsSeen || 0) + 1) : 1;   // their tracer every Nth round, none silenced (2026-11-29)
-    if (!sil && Fo.tracerEvery > 0 && (nt - 1) % Fo.tracerEvery === 0) tracer(a.clone().lerp(b, .02), b, WIDS[e.g]);
+    const g3 = sh0 && sh0.model.g.visible && sh0.model.sd.gun ? sh0.model.sd.gun() : null, tp = g3 && g3.parent ? tipFor(WIDS[e.g], sil) : null, mz = tp ? g3.localToWorld(tp.clone()) : null;   /* their gun's muzzle (2026-11-30: flash and tracer came from 0.7 m along the line from their eye) */
+    if (!sil && Fo.tracerEvery > 0 && (nt - 1) % Fo.tracerEvery === 0) tracer(mz || a.clone().lerp(b, .02), b, WIDS[e.g]);
     at(a, () => gunSound(WIDS[e.g], clamp(1 - a.distanceTo(camera.position) / (aw ? 120 : sil ? 25 : 60), aw ? .25 : .08, .8), a.distanceTo(camera.position) < 18, sil)); if (aw && a.distanceTo(camera.position) < 25) shake = Math.max(shake, .25);
-    flashAt(a.clone().lerp(b, Math.min(.9, .7 / Math.max(.7, a.distanceTo(b)))), sil && Fo.silencer ? Fo.silencer.flash : Fo.flash);
+    flashAt(mz || a.clone().lerp(b, Math.min(.9, .7 / Math.max(.7, a.distanceTo(b)))), sil && Fo.silencer ? Fo.silencer.flash : Fo.flash);
     // their bullet holes and sparks by calibre (2026-11-24: a puff alone before), and their gun throws its case
     if (e.w) { const dv = b.clone().sub(a), L = dv.length(); dv.divideScalar(L || 1); const h = b.distanceTo(camera.position) < 40 && W.first(a, dv, L + .5); if (h) impact(h, dv, WIDS[e.g]); else puff(b, 0xb8a888, 6, .1); }
     { const sh = others.get(e.id), last = sh && sh.buf[sh.buf.length - 1]; if (sh && sh.model.g.visible) ejectOther(e.id, WIDS[e.g], a, b, last ? new THREE.Vector3(last.vx, 0, last.vz) : null, sh.model.sd.gun && sh.model.sd.gun()); }
@@ -460,7 +469,7 @@ function tickInput() {
   move(W, me, cmd); block(me, blockers());
   { const dy = me.pos.y - fy0; if (g0 && me.onGround && Math.abs(dy) > .1 && Math.abs(dy) < .6) stepY -= dy; }   // a step: the eye follows over a moment (render)
   const s = weapon(me, cmd, me.clock, (myId * 100003 + cmd.seq) >>> 0);
-  if (s && s.nade) { swish(.8); swing = 1; lastFire = performance.now(); }
+  if (s && s.nade) { swish(.8); swing = 1; lastFire = performance.now(); if (isRange()) rangeThrow(s); }
   else if (s && s.melee) { swish(1); swing = 1; lastFire = performance.now(); }
   else if (s) {   // the predicted shot: tracer, decal and sound now; the damage is the server's to decide
     const o = new THREE.Vector3(me.pos.x, me.pos.y + eye(me), me.pos.z), aw = me.w === "awp", F = WEAPONS[me.w] || {}, sil = !!s.sil;
@@ -477,11 +486,11 @@ function tickInput() {
   }
   pending.push(cmd); outbox.push(cmd); if (pending.length > 256) pending.shift();
 }
-let qT = 0, qN = 0, qLevel = PHONE ? 2 : 0, qLast = nowS();
+let qT = 0, qN = 0, qLevel = 0, qLast = nowS();
 /* diagnostics: phones cannot be debugged from here, so the page reports what it sees (once ~8 s into a game, and on errors) */
 const diagStart = nowS(); let fpsNow = 0, cmdsSent = 0, diagSent = false, touchesSeen = 0;
 function diag(kind, extra = {}) { try { const gl = renderer.getContext(), dbg = gl.getExtension("WEBGL_debug_renderer_info");
-  const body = JSON.stringify({ kind, ua: navigator.userAgent, touch: TOUCH, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, fps: +fpsNow.toFixed(1), q: qLevel, connected, locked,
+  const body = JSON.stringify({ kind, ua: navigator.userAgent, touch: TOUCH, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, fps: +fpsNow.toFixed(1), q: qLevel, pr: PR, connected, locked,
     playing: document.body.classList.contains("playing"), alive: me.alive, pos: [+me.pos.x.toFixed(1), +me.pos.y.toFixed(1), +me.pos.z.toFixed(1)], yaw: +me.yaw.toFixed(2), cmds: cmdsSent, touches: touchesSeen,
     pending: pending.length, gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "?", lost: gl.isContextLost(), up: +(nowS() - diagStart).toFixed(1), ...extra });
   navigator.sendBeacon ? navigator.sendBeacon("diag", body) : fetch("diag", { method: "POST", body, keepalive: true }); } catch (e) {} }
@@ -492,13 +501,33 @@ addEventListener("unhandledrejection", e => diag("reject", { msg: String(e.reaso
 let lostTimer = 0;
 renderer.domElement.addEventListener("webglcontextlost", e => { e.preventDefault(); diag("contextlost"); clearTimeout(lostTimer); lostTimer = setTimeout(() => { try { if (connected) sessionStorage.setItem("rejoin", JSON.stringify({ room: currentRoom, team, t: Date.now(), lost: 1 })); } catch (e) {} location.reload(); }, 4000); });
 renderer.domElement.addEventListener("webglcontextrestored", () => { clearTimeout(lostTimer); diag("contextrestored"); });
+/* the frame rate sets the picture's sharpness, both ways (2026-11-30). It only ever stepped down, one step for any 2 s
+   under 50 fps, and a phone started one step from the bottom: a loading hitch was enough, and a phone running at 60 fps
+   drew at a 0.75 pixel ratio (a sixteenth of its screen's pixels, stretched) for the rest of the game. Now a step down
+   needs two slow 2 s windows in a row (under 45 fps), none in the first 8 s or the 6 s after a step, a loading hitch (one
+   frame over 0.25 s that stands out from the rest) left out of its window; a step down that did not make it faster is taken back and it goes no lower (a
+   phone held at 30 fps by its battery saver gains nothing from a blurrier picture); 8 s smooth (57 fps or more) brings a
+   step back, but not within 2 minutes of leaving that step for being slow. Phones 2, 1.75, 1.5, 1.25, 1 (never below 1;
+   no shadows at all); computers 1.5, 1.25, 1, then without shadows, then 0.75 */
+const QSTEPS = PHONE ? [2, 1.75, 1.5, 1.25, 1].filter(p => p < PR_TOP).reduce((a, p) => (a.push({ pr: p }), a), [{ pr: PR_TOP }])
+  : [{ pr: PR_TOP, sh: true }, ...[1.25, 1].filter(p => p < PR_TOP).map(p => ({ pr: p, sh: true })), { pr: Math.min(1, PR_TOP), sh: false }, { pr: .75, sh: false }];
+const Q = { slow: 0, fast: 0, hold: 8, maxDt: 0, before: 0, floor: false, fled: new Map() };
+function setQuality(i) {
+  const a = QSTEPS[qLevel], b = QSTEPS[i]; qLevel = i; Q.hold = 6; Q.slow = Q.fast = 0;
+  if (b.pr !== PR) { PR = b.pr; renderer.setPixelRatio(PR); }
+  if (!PHONE && b.sh !== a.sh) { renderer.shadowMap.enabled = b.sh; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
+  console.log("quality step", i, "pixel ratio", PR, b.sh === false ? "no shadows" : "");
+}
 function quality(dt) {
-  qT += dt; qN++; if (qT < 2) return; const fps = qN / qT; fpsNow = fps; qT = 0; qN = 0;
-  if (fps >= 50 || qLevel >= 3) return; qLevel++;
-  if (qLevel === 1) { PR = 1; renderer.setPixelRatio(PR); }
-  else if (qLevel === 2) { renderer.shadowMap.enabled = false; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
-  else { PR = .75; renderer.setPixelRatio(PR); }
-  console.log("quality step", qLevel, "at", fps.toFixed(0), "fps");
+  qT += dt; qN++; Q.maxDt = Math.max(Q.maxDt, dt); if (qT < 2) return;
+  let n = qN, T = qT; const L = Q.maxDt; qT = 0; qN = 0; Q.maxDt = 0;
+  if (n > 3 && L > .25 && L > 4 * (T - L) / (n - 1)) { n--; T -= L; }   /* one loading hitch: the window's rate without it (a device slow all through has no such outlier) */
+  const fps = n / T; fpsNow = fps;
+  if (Q.hold > 0) { Q.hold -= 2; return; }
+  if (Q.before) { const b = Q.before; Q.before = 0; if (fps < b * 1.1) { Q.floor = true; setQuality(qLevel - 1); return; } }   // that step down did not help: back, and no lower
+  if (fps < 45) { Q.fast = 0; if (++Q.slow >= 2 && !Q.floor && qLevel < QSTEPS.length - 1) { Q.fled.set(qLevel, nowS()); Q.before = fps; setQuality(qLevel + 1); } return; }
+  Q.slow = 0;
+  if (fps >= 57 && qLevel > 0) { if (++Q.fast >= 4 && nowS() - (Q.fled.get(qLevel - 1) ?? -1e9) > 120) setQuality(qLevel - 1); } else Q.fast = 0;
 }
 function frame() {
   const t = nowS(), dt = Math.min(t - last, .1); last = t; if (connected) quality(Math.min(t - qLast, 2)); qLast = t;
@@ -600,23 +629,23 @@ function render(dt) {
   swing = Math.max(0, swing - dt * 5);
   const bw = Math.sqrt(W0.weight || 1) * (W0.bob ?? 1);   // and wider
   gun.position.set(GUNPOS.x + Math.cos(bob) * .006 * bw * (me.onGround ? 1 : 0) - swing * .06, GUNPOS.y + Math.abs(Math.sin(bob)) * .007 * bw, GUNPOS.z + VMS.z[0] - swing * .1);
-  muzzle.position.set(GUNPOS.x, GUNPOS.y + .025, GUNPOS.z - (MUZZLE[me.w] || .6) * .62);
   swayX *= Math.exp(-dt * 8); swayY *= Math.exp(-dt * 8);
   const rl = me.reloadAt ? clamp((me.reloadAt - me.clock) / (W0.reload || 2), 0, 1) : 0, dip = Math.sin(rl * Math.PI);   // the reload: down, tilted, back up
   gun.position.x -= swayX; gun.position.y += swayY - dip * .09;
   gun.rotation.set(swing * .9 + dip * .5 + VMS.x[0], swing * .6 - swayX * 2, dip * .6 + VMS.r[0]);   // each gun its own climb and twist, on springs (weapons.js feel)
-  if (me.silAt && W0.silencer) {   // the silencer going on or off: the gun turned in and tipped toward the off hand, turning with the threads
-    const k = clamp(1 - (me.silAt - me.clock) / (silOn(me) ? W0.silencer.detach : W0.silencer.attach), 0, 1), e = Math.sin(k * Math.PI);
-    gun.rotation.y += e * .55; gun.rotation.z += e * .3 + Math.sin(k * Math.PI * 10) * .04 * e; gun.position.x -= e * .05; gun.position.y += e * .02; }
+  if (me.silAt && W0.silencer) {   /* the silencer going on or off: the gun turned in and tipped toward the off hand while that hand screws it (client/hands.js SILTURN), giving a little against each stroke */
+    const on = silOn(me), k = clamp(1 - (me.silAt - me.clock) / (on ? W0.silencer.detach : W0.silencer.attach), 0, 1), P = silPhase(!on, k);
+    gun.rotation.y += P.env * .55; gun.rotation.z += P.env * .3 - P.hand * .05; gun.position.x -= P.env * .05; gun.position.y += P.env * .02; }
   { const V0 = VIEW[me.w], sv = V0 && (V0.userData.sil !== undefined ? V0.userData.sil : (V0.userData.sil = V0.getObjectByName("silencer") || null));   // the silencer on the gun shows its state (half way through a turn it changes)
-    if (sv) { const on = silOn(me), k = me.silAt && W0.silencer ? 1 - (me.silAt - me.clock) / (on ? W0.silencer.detach : W0.silencer.attach) : 0; sv.visible = k > .5 ? !on : on; } }
+    if (sv) { const on = silOn(me), k = me.silAt && W0.silencer ? 1 - (me.silAt - me.clock) / (on ? W0.silencer.detach : W0.silencer.attach) : 0; sv.visible = k > .5 ? !on : on; }
+    if (spec && spec.sil != null) { const V1 = VIEW[spec.w], s1 = V1 && (V1.userData.sil !== undefined ? V1.userData.sil : (V1.userData.sil = V1.getObjectByName("silencer") || null)); if (s1) s1.visible = !!spec.sil; } }   /* spectating: the gun in view is theirs, so its silencer is as theirs is (it showed your own) */
   /* the draw (2026-11-22): the gun comes up from below the screen, muzzle low and rolled in, and settles; the hands close
      on it as it arrives (poseArms reads DRAWK). Was a fixed 12 cm drop for the whole deploy time */
   DRAWK = deploying && !kc && !spec ? clamp((me.deployUntil - me.clock) / ((W0.deploy || .5) * .9), 0, 1) : 0;
   if (DRAWK) { const e = DRAWK * DRAWK * (3 - 2 * DRAWK); gun.position.y -= e * .26; gun.position.z += e * .06; gun.rotation.x -= e * .7; gun.rotation.z += e * .45; }
   if (inspectT > 0) { inspectT = Math.max(0, inspectT - dt); const k = Math.sin((1 - inspectT / 2.2) * Math.PI); gun.rotation.y += k * 1.1; gun.rotation.z += k * .5; gun.position.x -= k * .05; gun.position.y += k * .03; }
   if (me.alive) { const st = me.w + "|" + (me.reloadAt ? 1 : 0) + "|" + (me.cock ? 1 : 0) + "|" + (me.landed ? 1 : 0) + "|" + (me.silAt ? 1 : 0), p0 = SNDST.last.split("|");
-    if (SNDST.last && p0[0] === me.w && p0[4] === "0" && me.silAt && W0.silencer) silencerSound(!silOn(me), silOn(me) ? W0.silencer.detach : W0.silencer.attach);
+    if (SNDST.last && p0[0] === me.w && p0[4] === "0" && me.silAt && W0.silencer) silencerSound(!silOn(me), silOn(me) ? W0.silencer.detach : W0.silencer.attach, silTicks(!silOn(me)));
     if (SNDST.last && p0[0] !== me.w) { if (me.w === "knife" && CLIPS.knife_draw) playClip("knife_draw", .45, 1); else clack(.3, 3200); }                                  // a draw
     if (SNDST.last && p0[1] === "0" && me.reloadAt) { reloadSound(.55, me.w); if (isRange()) rangeReload(); }   // the range: a new magazine, a clean wall
     if (SNDST.last && p0[2] === "0" && me.cock) pinSound(1);
@@ -625,6 +654,7 @@ function render(dt) {
   if (me.alive && me.onGround && sp > 3.5) { myStep += sp * dt * 3.2; if (myStep > Math.PI) { myStep -= Math.PI; step(.5); } }
   tickParts(dt); tickShells(dt); probeEnv(); if (isRange()) rangeTick(dt); if (muzzleLight && muzzleLight.intensity > 0) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 700); tickFx(dt); tickDmg(); drawRadar(); tickComp(dt); tickTalk();
   gun.visible = ((me.alive || nowS() - diedAt < .45) && !scoped) || !!spec || kc; if (!me.alive && !kc) { gun.position.y -= de * .5; gun.rotation.z += de * 1.1; } muzzle.visible = flash > 0 && (kc ? !(WEAPONS[KC.w] || {}).melee : !W0.melee && !scoped); muzzle.material.rotation = Math.random() * 6;
+  if (muzzle.visible) muzzle.position.copy(tipCam(kc ? KC.w : spec ? spec.w : me.w));   /* the flash on the muzzle as the gun is posed now (viewmodel.js tipCam) */
   const kcam = !spec && !kc && !me.alive && nowS() - diedAt > 1.1 && others.get(killerId), fov = kcam ? 46 : (scoped ? 2 * Math.atan(Math.tan(SET.fov / 2 * DEG) * W0.zoom[me.zoom]) / DEG : SET.fov) + fovPunch;
   if (Math.abs(camera.fov - fov) > .01) { camera.fov = kcam ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 2.5) : fov; camera.updateProjectionMatrix(); }
   $("scope").style.display = scoped && me.alive ? "block" : "none";
@@ -634,10 +664,10 @@ function render(dt) {
     if (p.kind === 0 && me.alive && !p.away) { const d = Math.hypot(me.pos.x - p.pos.x, me.pos.z - p.pos.z); if (d < bd && Math.abs(me.pos.y - p.pos.y) < 1.3) { bd = d; nearPick = p; } } }
   if (TOUCH) { const defuseHere = !!(GM && compLike(GM.m) && GM.bp && myTeam === 0 && me.alive && Math.hypot(me.pos.x - GM.bp[0], me.pos.z - GM.bp[2]) < 1.4);
     $("tUse").hidden = !nearPick && !defuseHere; $("tUse").textContent = defuseHere ? "Defuse" : "Pick up";
-    $("tZoom").hidden = !(W0.zoom || W0.burst || W0.nade); $("tZoom").textContent = W0.nade ? "Lob" : W0.burst ? "Burst" : "Zoom";
-    $("tKnife").textContent = me.w === "knife" && me.zeus ? "Zeus" : "Knife"; }   // the knife key: a second tap brings out the Zeus
+    $("tZoom").hidden = !(W0.zoom || W0.burst || W0.nade || W0.silencer); $("tZoom").textContent = W0.nade ? "Lob" : W0.burst ? "Burst" : W0.silencer ? "Silencer" : "Zoom"; $("tZoom").classList.toggle("long", !W0.nade && !W0.burst && !!W0.silencer);   /* the silencer's turn is right click, as zoom (2026-11-30: phones had no way to it); its longer word a size smaller */
+    $("tKnife").textContent = me.w === "knife" && me.zeus ? "Zeus" : "Knife"; $("tRng").hidden = !isRange(); }   // the knife key: a second tap brings out the Zeus; the range's panel (P) on a phone
   const mine = nearPick ? (WEAPONS[nearPick.w].slot === "s" ? me.sec : me.prim) : null;
-  $("prompt").textContent = nearPick ? "E  pick up " + WEAPONS[nearPick.w].name + (mine ? " (drops your " + WEAPONS[mine].name + ")" : "") : ""; { const lu = tickLineups(); if (lu && !nearPick) $("prompt").textContent = lu; }
+  $("prompt").textContent = nearPick ? "E  pick up " + WEAPONS[nearPick.w].name + (mine ? " (drops your " + WEAPONS[mine].name + ")" : "") : ""; { const lu = tickLineups() || (isRange() ? rangeNote() : ""); if (lu && !nearPick) $("prompt").textContent = lu; $("prompt").classList.toggle("lu", !!lu && !nearPick); }   /* a lineup's line wraps, and shows on phones */
   $("wname").textContent = W0.name + (GM && GM.m === "gg" && LADDER && myLevel() < LADDER.length - 1 ? "  next " + ((WEAPONS[LADDER[myLevel() + 1]] || {}).name || "") : "") + (scoped ? "  x" + Math.round(1 / W0.zoom[me.zoom]) : "") + (W0.burst && me.burstOn ? "  burst" : "") + (W0.silencer ? me.silAt ? silOn(me) ? "  silencer coming off" : "  fitting the silencer" : silOn(me) ? "  silenced" : "" : "");
   drawOthers(); if (kc) kcBodies(kcT);
   const pn = performance.now(); flyStreaks(pn); for (let i = tracers.length - 1; i >= 0; i--) if (pn > tracers[i].userData.t) { scene.remove(tracers[i]); tracers[i].geometry.dispose(); tracers.splice(i, 1); }
@@ -829,4 +859,4 @@ if (room !== "DAILY" && !AUTO && !rejoining) { $("code").value = room; openJoin(
 if (AUTO) { $("start").style.display = "none"; team = params.get("team") || "auto"; start(params.get("create") ? { create: "1", mode: params.get("mode") || "dm", frz: params.get("frz") || "", diff: params.get("diff") || "normal", bots: params.get("bots") || "1", bpt: params.get("bpt") || "", gun: params.get("gun") || "", title: "test" } : { room }); }
 if (AUTO || DEBUG) window.__g = { cam: () => +camera.position.y.toFixed(3), rim: () => [...others.values()].map(o => ({ team: o.team, alive: o.alive, k: o.model.sd.rim ? +o.model.sd.rim.u.value.toFixed(2) : null, mats: (() => { let n = 0, r = 0; o.model.g.traverse(x => { if (x.isMesh && x.material) { n++; if (x.material.onBeforeCompile && x.material.onBeforeCompile.name === "rimShader") r++; } }); return [r, n]; })() })),lu: () => ({ n: LU.list.length, shown: LU.marks.filter(m => m.visible).length, w: me.w, team: myTeam }), kc: () => ({ hls: KC.hls, hl: KC.hl && KC.hl.title, msgs: KC.msgs, deaths: KC.deaths, played: KC.played, fps: +fpsNow.toFixed(1), on: KC.on, rec: !!KC.rec, n: KC.rec ? KC.rec.h.size : 0, temps: KC.temps.size }), acts: () => ACTN, tracer, streaks, light: m => m ? setMapLight(m) : ML.mode, ml: () => ({ mode: ML.mode, floor: ML.floor && "#" + ML.floor.getHexString(), meshes: ML.meshes.length, sun: [...others.values()].map(o => o.model && o.model.sd.rim && o.model.sd.rim.s ? +o.model.sd.rim.s.value.toFixed(2) : null) }), pk: () => [...pickups.values()].map(p => { let n = 0; p.mesh.traverse(o => { if (o.isMesh && !(o.geometry && o.geometry.type === "RingGeometry")) n++; }); return { kind: p.kind, w: p.w, meshes: n, away: !!p.away, at: [+p.pos.x.toFixed(1), +p.pos.y.toFixed(1), +p.pos.z.toFixed(1)] }; }), corr: (reset) => { const v = corrMax; if (reset) corrMax = 0; return v; }, spec: () => ({ id: SPEC.id, n: specList().length, on: spectating(), mode: GM && GM.m, since: +(nowS() - diedAt).toFixed(1), team: myTeam, mates: [...others.values()].map(o => [o.id, o.team, o.alive, !!o.gone, o.buf.length]) }), ws: () => ws, snaps: () => snapN, snd: { crack, whiz, impactSound, bodyHit, reloadSound, boomSound, flashSound, step, gunSound, audio, ctx: () => AC && AC.state }, fx: () => ({ roomy: +ENV.roomy.toFixed(2), clips: Object.keys(CLIPS).length, sparks: sparkN, streaks: streaks.length, shells: shells.length, parts: parts.length, decals: decals.length, light: muzzleLight ? +muzzleLight.intensity.toFixed(1) : null }), start,me, others, roster, keys, pending: () => pending, ping: () => ping, setMouse: v => { mouseDown = v; }, connected: () => connected, W: () => W, myId: () => myId, smooth, viewTime };
 requestAnimationFrame(frame);
-export { saveSet, DECOYDOTS, DRAWK, FX, GM, GUNPOS, KC, PINGS, SET, SPEC, SPOTTED, W, compLike, connected, diedAt, dispose, dmLike, esc, keys, label, lerpAng, locked, me, myId, myTeam, nameOf, noiseHit, others, person, recoilFx, releaseMouse, reskin, roster, setLocked, ws };   // for client/*.js
+export { saveSet, DECOYDOTS, DRAWK, FX, GM, GUNPOS, KC, PINGS, SET, SPEC, SPOTTED, W, compLike, connected, diedAt, dispose, dmLike, esc, keys, label, lerpAng, locked, me, mouseDown, myId, myTeam, nameOf, noiseHit, others, person, recoilFx, releaseMouse, reskin, rmb, roster, setLocked, ws };   // for client/*.js

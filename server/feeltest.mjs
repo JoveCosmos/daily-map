@@ -22,6 +22,27 @@ const grounded = () => { const s = newPlayer(); s.pos.set(5, 0, 15); for (let i 
 // each rifle its own pattern
 { const k = id => WEAPONS[id].spray.slice(8, 16).map(p => Math.sign(Math.round(p[0] * 10))).join("");
   check("M4 and AUG patterns differ from the AK", k("m4") !== k("ak") && k("aug") !== k("ak"), `AK ${k("ak")}, M4 ${k("m4")}, AUG ${k("aug")}`); }
+/* every gun its own pattern (2026-11-30: twelve guns sprayed a stretched or mirrored copy of another's until then): no
+   pattern is another one scaled, flipped or shared, each starts on the crosshair, and an automatic gun's runs its whole
+   magazine (the P90's 50 included; the Negev settles into a line by design, so it holds its last entry) */
+{ const pats = Object.entries(WEAPONS).filter(([, w]) => w.spray), copies = [];
+  for (const [a, A] of pats) for (const [b, B] of pats) { if (a >= b) continue;
+    const n = Math.min(A.spray.length, B.spray.length), P = A.spray, Q = B.spray;
+    const k = c => { let num = 0, den = 0; for (let j = 0; j < n; j++) { num += P[j][c] * Q[j][c]; den += P[j][c] ** 2; } return den ? num / den : 0; };
+    const kx = k(0), ky = k(1); let off = 0; for (let j = 0; j < n; j++) off = Math.max(off, Math.hypot(Q[j][0] - kx * P[j][0], Q[j][1] - ky * P[j][1]));
+    if (off < .01) copies.push(`${b} = ${a} x ${kx.toFixed(2)}, ${ky.toFixed(2)}`); }
+  check("no gun's spray pattern is another gun's stretched or mirrored", !copies.length, copies.join("; ") || `${pats.length} guns, each its own`);
+  const offStart = pats.filter(([, w]) => w.spray[0][0] !== 0 || w.spray[0][1] !== 0).map(([id]) => id);
+  check("every pattern's first shot goes where the crosshair is", !offStart.length, offStart.join(", "));
+  const short = pats.filter(([id, w]) => w.auto !== false && id !== "negev" && w.spray.length < Math.min(w.mag, 50)).map(([id, w]) => `${id} ${w.spray.length}/${w.mag}`);
+  check("every automatic gun's pattern runs its whole magazine", !short.length, short.join(", ") || "galil 35, p90 50, the rest 20-30");
+  /* and its own handling, flash and voice (2026-11-30: sixteen took their class's whole): within a class no two guns
+     share view weight, FOV punch, shake, bob, the flash's shape and size and the synthesized voice's body */
+  const seen = new Map(), twins = [];
+  for (const [id, w] of Object.entries(WEAPONS)) { if (!w.rate || w.melee || w.nade || w.c4) continue;
+    const key = [w.cls, w.weight, w.fovPunch, w.shake, w.bob, w.flash && w.flash.shape, w.flash && w.flash.size, w.synth && w.synth.body && w.synth.body[0]].join(" ");
+    if (seen.has(key)) twins.push(`${seen.get(key)} = ${id}`); else seen.set(key, id); }
+  check("every gun its own handling, flash and voice within its class", !twins.length, twins.join(", ") || `${seen.size} guns`); }
 
 // tagging: a hit slows a running player, and it wears off
 { const s = grounded(); for (let i = 0; i < 128; i++) move(W, s, cmd({ f: 1 }));
@@ -173,6 +194,12 @@ const grounded = () => { const s = newPlayer(); s.pos.set(5, 0, 15); for (let i 
   for (const w of ["ak", "m4"]) { const r = hold(w, 30), P = WEAPONS[w].spray, last = r.kick[29], end = P[P.length - 1];
     check(`a held ${w} spray walks its whole pattern`, Math.abs(last[0] - end[0]) < 1e-6 && Math.abs(last[1] - end[1]) < 1e-6 && r.kick.every((k, i) => Math.abs(k[1] - P[Math.min(i, P.length - 1)][1]) < 1e-6),
       `shot 30 kicks ${last[1].toFixed(2)} deg up, the pattern ends at ${end[1]}`); }
+  { const bad = [];   // every other automatic gun with a pattern, through its whole magazine (a silenced one kicks its share)
+    for (const [w, W0] of Object.entries(WEAPONS)) { if (!W0.spray || W0.auto === false || w === "ak" || w === "m4") continue;
+      const n = Math.min(W0.mag, W0.spray.length), r = hold(w, n), kk = silOn(r.s) ? W0.silencer.kick : 1, P = W0.spray;
+      const off = r.kick.length < n ? 1 : Math.max(...r.kick.map((k, i) => Math.hypot(k[0] - P[i][0] * kk, k[1] - P[i][1] * kk)));
+      if (off > 1e-6) bad.push(`${w} ${r.kick.length}/${n} shots, ${off.toFixed(3)} deg off`); }
+    check("every other automatic gun's held spray walks its own pattern", !bad.length, bad.join("; ") || "galil, famas, m4a1s, sg553, aug, mp9, mac10, mp7, ump, p90, cz75, negev"); }
   { const s = grounded(); equip(s, "ak"); let t = 1, n = 0;
     for (let i = 0; i < 64 && n < 3; i++) { t += DT; if (weapon(s, cmd({ fire: true }), t, i)) n++; }
     for (let i = 0; i < Math.round(.2 / DT); i++) { t += DT; weapon(s, cmd(), t, 0); }
