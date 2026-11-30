@@ -1035,7 +1035,7 @@ function sendKillcam(v, by) {
    see whom is worked out every other tick and held between */
 let pkSig = "", pkVer = 0; const visHold = new Map();
 function snapshot(full) {
-  const row = (e, mine, vis) => [e.id, e.team, e.bot ? 1 : 0, r2(e.s.pos.x), r2(e.s.pos.y), r2(e.s.pos.z), r3(e.s.yaw), r3(e.s.pitch), r2(e.s.duck), e.s.alive ? 1 : 0, r2(e.s.vel.x), r2(e.s.vel.z), WIDS.indexOf(e.s.w), mine ? e.s.hp : null, vis, r2(e.walk || 0), e.s.alive && !e.s.onGround ? 1 : 0, silOn(e.s) ? 1 : 0];   // an enemy's health is not sent; the last: the gun in hand silenced (2026-11-29)
+  const row = (e, mine, vis) => [e.id, e.team, e.bot ? 1 : 0, r2(e.s.pos.x), r2(e.s.pos.y), r2(e.s.pos.z), r3(e.s.yaw), r3(e.s.pitch), r2(e.s.duck), e.s.alive ? 1 : 0, r2(e.s.vel.x), r2(e.s.vel.z), WIDS.indexOf(e.s.w), mine ? e.s.hp : null, vis, r2(e.walk || 0), e.s.alive && !e.s.onGround ? 1 : 0, silOn(e.s) ? 1 : 0, e.kit ? 1 : 0];   // an enemy's health is not sent; then the gun in hand silenced (2026-11-29), and a defuse kit carried (2026-11-30, drawn on the hip; CS shows it too)
   if (tick % 640 === 0) { for (const [k, v] of seenTill) if (v < time) seenTill.delete(k); visHold.clear(); }   // forget old sightings every 10 s
   const listFor = viewer => { const out = []; for (const e of ents.values()) { if (e === viewer) continue; const key = viewer.id * 100000 + e.id; let v = full ? undefined : visHold.get(key); if (v === undefined) { v = sendable(viewer, e); visHold.set(key, v); } if (v) out.push(row(e, e.team === viewer.team, v === 2 ? 0 : 1)); } return out; };
   // every pickup, with the seconds until a taken one comes back (0 = there now), so the page can show where it will be

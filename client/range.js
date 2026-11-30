@@ -122,7 +122,8 @@ function buildStand() {
   const small = ["he", "flash", "smoke", "molotov", "decoy", "c4"];
   small.forEach((w, i) => place(gunModel(w, 1, true), -5 + i * 2, 8.45, 2.2, WEAPONS[w].name));
   place(gunModel("molotov", 0, true), 7, 8.45, 2.2, "Incendiary");
-  for (const [k, x, n] of [[2, -9, "Armour"], [3, 10, "First aid"]]) { const m = propModel(k); if (m) { m.position.set(x, 0, 10.2); stand.add(m); label(n, x, 1.25, 10.2); } }
+  { const kit = propModel("kit"); if (kit) { const h = new THREE.Group(); h.add(kit); place(h, 9, 8.45, 2.2, "Defuse kit"); } }
+  for (const [k, x, n] of [[1, -7, "Ammo box"], [2, -9, "Armour"], [3, 10, "First aid"]]) { const m = propModel(k); if (m) { m.position.set(x, 0, 10.2); stand.add(m); label(n, x, 1.25, 10.2); } }
   scene.add(stand);
   function place(m, x, z, s, name) { const t = new THREE.Group(); m.scale.multiplyScalar(s); t.add(m); t.position.set(x, .97, z); t.userData.turn = true; stand.add(t); label(name, x, 1.42, z); }
   function label(text, x, y, z) {

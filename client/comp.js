@@ -21,7 +21,7 @@ function itemPrice(it) { const P = PRICE[it === "molotov" && myTeam === 0 ? "inc
   if (P[1] != null && P[1] !== myTeam) return null; if (it === "vesthelm" && me.armor >= 100 && !me.helmet) return 350; return P[0]; }
 /* on a computer the menu frees the mouse, as CS does: the cursor shows, a click buys, the view holds still, and closing
    it captures the mouse again (2026-11-17: it was keyboard only). Moving with the keys still works while it is open. */
-function buyMenu(on) { const was = BUY.open; BUY.open = on && GM && (compLike(GM.m) && GM.m !== "rt" || GM.m === "range");   // the range: anything, free BUY.cat = -1; drawBuy();
+function buyMenu(on) { const was = BUY.open; BUY.open = on && GM && (compLike(GM.m) && GM.m !== "rt" || GM.m === "range"); BUY.cat = -1; drawBuy();   /* the range: anything, free */
   if (TOUCH || was === BUY.open) return;
   if (BUY.open) { BUY.free = true; releaseMouse(); if (document.pointerLockElement) document.exitPointerLock(); }
   else if (BUY.free) { BUY.free = false; if (locked && connected && !document.pointerLockElement) relock(); } }

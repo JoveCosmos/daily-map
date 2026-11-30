@@ -44,7 +44,8 @@ the menu for modes).
   degrees at full speed, down stairs without leaving the ground, and can stand over an edge. Raw mouse input.
 - **Generated worlds:** maps made with Tencent HY-World, turned into a playable map (collision, phone version, spawns,
   bot navigation, menu preview) by one command, `tools/add-map.sh`. A public room changes to the next map of `maps/rotation.json`
-  every day at midnight UTC (with `MAP_SKIP=1` an arrow beside "Next" skips ahead).
+  every day at midnight UTC (with `MAP_SKIP=1` an arrow beside "Next" skips ahead). Four ways to light a map are built in
+  (`?light=grounded|baked|lit|pbr`, see AGENTS.md).
 - **Bots** at four difficulties that play by the players' rules (the same movement and guns: they accelerate and stop,
   counter-strafe, crouch into bursts, jump, spray and pull against the recoil; they hear shots, runs and landings), and
   strafe, take cover, flank, buy, use grenades, plant, retake and defuse; a radar;
@@ -116,7 +117,7 @@ keep multiplayer correct, and traps already hit.
 
 ```
 index.html, game.js     the page and the client (rendering, input, prediction, HUD, menu)
-client/*.js             the client's parts: core (renderer, scene), audio, fx, talk, comp, radar, nades, viewmodel, killcam, range
+client/*.js             the client's parts: core (renderer, scene), audio, fx, talk, comp, radar, nades, viewmodel, killcam, range, maplight
 sim.js                  the simulation shared by client and server (movement, collision, weapons, navigation)
 weapons.js              every weapon's numbers, one profile each (ballistics, spread, recoil, feel, audio, visuals)
 models.js               player and weapon models

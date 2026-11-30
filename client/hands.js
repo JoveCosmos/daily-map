@@ -10,9 +10,11 @@ import { WEAPONS } from "../sim.js";
 import { FINGERS, WRIST } from "../models.js";
 
 /* where the support hand holds a long gun, as z in the gun frame (on the handguard, in front of the magazine); anything not
-   listed holds at -HOLD of the old table. Pistols are held two-handed, knives, grenades and the bomb in the right hand */
+   listed holds at -HOLD of the old table. Pistols are held two-handed, knives, grenades and the bomb in the right hand.
+   The AUG's .17 was a bullpup's foregrip; the generated AUG (2026-11-30) has its magazine ahead of the grip, so .32 is the
+   middle of its slotted handguard (.17 put the hand on the magazine) */
 const HOLDZ = { ak: -.4, m4: -.53, awp: -.36, mp9: -.15 };
-const HOLD = { ak: .37, m4: .37, aug: .17, awp: .3, mp9: .13, mac10: .1, nova: .4, tec9: .1, mp7: .13, ump: .14, p90: .12, galil: .37, famas: .17, m4a1s: .37, sg553: .17, ssg08: .28, xm1014: .4, negev: .45 };
+const HOLD = { ak: .37, m4: .37, aug: .32, awp: .3, mp9: .13, mac10: .1, nova: .4, tec9: .1, mp7: .13, ump: .14, p90: .12, galil: .37, famas: .17, m4a1s: .37, sg553: .17, ssg08: .28, xm1014: .4, negev: .45 };
 const PISTOL = new Set(["glock", "usp", "deagle", "p250", "cz75", "fiveseven", "zeus"]), AKBOLT = new Set(["ak", "galil"]);
 export const kindOf = w => { const W0 = WEAPONS[w] || {}; return W0.melee ? "knife" : W0.nade ? "nade" : w === "c4" ? "c4" : PISTOL.has(w) ? "pistol" : "long"; };
 

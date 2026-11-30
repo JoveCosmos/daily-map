@@ -25,7 +25,7 @@ export const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd6dfe4, 70, 260);
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; scene.environmentIntensity = .45; pm.dispose(); }   // reflections on metal, wood and cloth, computed once
 export const camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, .03, 600); scene.add(camera);
-scene.add(new THREE.HemisphereLight(0xdfeeff, 0x8a7458, 1.1));
+export const hemi = new THREE.HemisphereLight(0xdfeeff, 0x8a7458, 1.1); scene.add(hemi);   /* the sky's light; client/maplight.js tints its ground half with the map's floor */
 export const sun = new THREE.DirectionalLight(0xfff1d6, 2.1); sun.position.set(30, 60, 20); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -.0004; sun.shadow.normalBias = .03; scene.add(sun); scene.add(sun.target);
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 

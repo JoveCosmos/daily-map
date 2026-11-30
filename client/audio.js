@@ -147,9 +147,11 @@ function silencerSound(on, secs) { if (!AC) return; const n = 7, span = secs * .
     o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }, 120 + i * span / n + Math.random() * 40);
   if (on) setTimeout(() => clack(.45, 1500), span + 160); }
 function gunSound(w, vol = 1, near = true, sil = false) { const t = TONE[w] || TONE.ak; const W1 = WEAPONS[w] || {};
+  if (W1.nade || W1.c4) return;
+  if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   /* the air, then the real blade (SOUNDS.md) */
   if (sil && W1.silencer) { if (!SET.synth && W1.silencer.clip && gunClip(w, vol, near, W1.silencer.clip, true)) return; GunSynth.shot(W1.silencer.synth, vol, near); return; }
   if (SET.synth && W1.synth && !W1.melee) { GunSynth.shot(W1.synth, vol, near); return; }
-  if (W1.layer && W1.synth && near) GunSynth.shot({ ...W1.synth, gain: (W1.synth.gain || 1) * W1.layer, tail: 0 }, vol, near);   // the synthesized punch under the recording if (WEAPONS[w] && (WEAPONS[w].nade || WEAPONS[w].c4)) return; if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   // the air, then the real blade (SOUNDS.md)
+  if (W1.layer && W1.synth && near) GunSynth.shot({ ...W1.synth, gain: (W1.synth.gain || 1) * W1.layer, tail: 0 }, vol, near);   /* the synthesized punch under the recording */
   if (gunClip(w, vol, near)) { if ((w === "awp" || w === "ssg08") && near && !SND) { setTimeout(() => playClip("bolt_back", .55, 1), 420); setTimeout(() => playClip("bolt_fwd", .55, 1), 640); } return; }   // the bolt after your own shot
   if (w === "awp") return sniperSound(vol, near);
   const P = GUNSND[w]; if (!P) return shot(vol * t[0], t[1]);

@@ -132,7 +132,7 @@ function box(sx, sy, sz, mat, fwd, up, x = 0) { const m = new THREE.Mesh(new Rou
 
 /* how far the muzzle is in front of the grip, for the flash and the tracer */
 export const MUZZLE = { knife: .22, ak: .8, m4: .74, aug: .58, awp: 1.04, glock: .19, usp: .33, deagle: .25, mp9: .34, mac10: .22, nova: .82, he: .05, flash: .05, smoke: .05, molotov: .1, c4: .1,
-  p250: .19, cz75: .19, fiveseven: .19, tec9: .3, mp7: .36, ump: .3, p90: .32, galil: .8, famas: .62, m4a1s: .95, sg553: .62, ssg08: .9, xm1014: .82, negev: .95, zeus: .1, decoy: .05 };
+  p250: .19, cz75: .19, fiveseven: .19, tec9: .3, mp7: .36, ump: .25, p90: .28, galil: .8, famas: .62, m4a1s: .95, sg553: .62, ssg08: .9, xm1014: .82, negev: .95, zeus: .1, decoy: .05 };
 /* the rest of the arsenal (2026-11-14): each built on the nearest gun above, with the parts that tell it apart */
 const VARIANT = { p250: "glock", cz75: "glock", fiveseven: "glock", tec9: "mac10", mp7: "mp9", ump: "mac10", galil: "ak", famas: "aug", m4a1s: "m4", sg553: "aug", ssg08: "awp", xm1014: "nova", negev: "m4", p90: "mp9" };
 function variant(w, g) {
@@ -175,8 +175,11 @@ const IMPORTED = {
   knife: { file: "hy-knife-atlas.glb", rot: -Math.PI / 2, own: true },       // Atlas: teal blade
   knifeE: { file: "hy-knife-ember.glb", rot: -Math.PI / 2, own: true, like: "knife" },  // Ember: black blade
   /* the 2026-11-29 batch, made from the prompts in /srv/fps-poc-assets/prompts (server only), each turned barrel +X, top
-     up; the AUG and FAMAS came out as ordinary rifles, not bullpups, and the one asked for as the MAC-10 as a steel
-     pistol, so it is the P250 here */
+     up; the AUG came out as an ordinary rifle, not a bullpup, and the one asked for as the MAC-10 as a steel pistol, so it
+     is the P250 here. Re-rendered 2026-11-30 from pictures: the MAC-10 (a boxy blued SMG, its magazine ahead of the grip
+     rather than in it), the P90 (a flat cartridge along the top), the UMP-45 (straight cartridge, skeleton stock) and the
+     FAMAS (its long carry handle, still not a bullpup); the earlier P90, UMP and FAMAS are in the server's inventory */
+  mac10: { file: "hy-mac10.glb", rot: Math.PI / 2, own: true },
   aug: { file: "hy-aug.glb", rot: Math.PI / 2, own: true },
   sg553: { file: "hy-sg553.glb", rot: Math.PI / 2, own: true },
   m4a1s: { file: "hy-m4a1s.glb", rot: Math.PI / 2, own: true },     // its silencer is part of the model
@@ -201,7 +204,7 @@ const IMPORTED = {
   ssg08: { file: "hy-ssg08.glb", rot: Math.PI / 2, own: true },     // the bipod it came with is cut off
   negev: { file: "hy-negev.glb", rot: Math.PI / 2, own: true },     // its legs came standing, cut off
   xm1014: { file: "hy-xm1014.glb", rot: Math.PI / 2, own: true },
-  famas: { file: "hy-famas.glb", rot: Math.PI / 2, own: true, dy: -.056 },   // topped to the code FAMAS's carry handle its barrel ended 5.6 cm over the flash
+  famas: { file: "hy-famas.glb", rot: Math.PI / 2, own: true, dy: -.028 },   // topped to the code FAMAS's carry handle its barrel ended 2.8 cm over the flash
   galil: { file: "hy-galil.glb", rot: Math.PI / 2, own: true }
 };
 /* two cuts of every Hunyuan 3D file (2026-11-22): the full one (30k faces, colour + normal + metal maps) for the gun in your
@@ -214,8 +217,10 @@ export const BUST = "?v=20261123";
 export const fileFor = f => (LITE ? "m-" : "") + f;
 const LOADED = {}, LOADED3 = {};
 /* floor pickups from Hunyuan 3D models (2026-11-29), by pickup kind: the light cut on every device, sized like the code-built
-   ones they replace (size: the longest side, or the height for tall ones) and stood at base; the ammo box stays code-built */
-const PROPS = { 2: { file: "m-hy-kevlar.glb", size: .78, tall: true, base: .1 }, 3: { file: "m-hy-firstaid.glb", size: .4, base: .42 } }, PROPL = {};
+   ones they replace (size: the longest side, or the height for tall ones) and stood at base; the ammo box (kind 1) since
+   2026-11-30, standing still on the floor as the code-built crate did. kit: the defuse kit (2026-11-30, a pouch 22 cm
+   long lying flat), on the belt of whoever carries one and on the range's table */
+const PROPS = { kit: { file: "m-hy-kit.glb", size: .22, base: 0 }, 1: { file: "m-hy-ammo.glb", size: .5, base: 0 }, 2: { file: "m-hy-kevlar.glb", size: .78, tall: true, base: .1 }, 3: { file: "m-hy-firstaid.glb", size: .4, base: .42 } }, PROPL = {};
 export async function loadProps(loader) {
   await Promise.all(Object.entries(PROPS).map(async ([k, d]) => { try {
     const s = (await loader.loadAsync("models/" + d.file + BUST)).scene, root = new THREE.Group(); root.add(s);
@@ -227,6 +232,19 @@ export async function loadProps(loader) {
   return Object.keys(PROPL).length;
 }
 export const propModel = kind => PROPL[kind] ? PROPL[kind].clone() : null;
+/* the defuse kit worn (2026-11-30): the pouch hangs on the outside of the right thigh, long side down, the face with the
+   tools outward. Each soldier has a place for it on its thigh (kitAnchor, set in the standing rest pose so it follows the
+   leg through a walk or a crouch); the kit goes in when they carry one, tried again on each update until the file loads */
+const KITQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2);
+function kitAnchor(root, leg, x, y, z) {
+  const a = new THREE.Group(); a.position.set(x, y, z); a.quaternion.copy(KITQ); root.add(a); root.updateMatrixWorld(true); leg.attach(a); return a;
+}
+export function wearKit(sd, on) {
+  if (!sd || !sd.kitA || !!sd.kitG === !!on) return;
+  if (!on) { sd.kitG.removeFromParent(); sd.kitG = null; return; }
+  const m = propModel("kit"); if (!m) return;
+  m.traverse(o => { if (o.isMesh) o.castShadow = true; }); sd.kitA.add(m); sd.kitG = m;
+}
 export async function loadGunModels(loader) {
   await Promise.all(Object.entries(IMPORTED).flatMap(([w, d]) => [
     (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST)).scene); if (LITE) LOADED[w] = LOADED3[w]; } catch (e) {} })(),
@@ -578,7 +596,14 @@ function prepFighter(scene, team, n) {
     g.setAttribute("color", new THREE.BufferAttribute(col, 3)); mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85 });
   } else mat.roughness = Math.max(mat.roughness, .7);
   mat.userData.shared = true;
-  return { n, scene, mat, s: HEIGHT / h, y: -bb.min.y * HEIGHT / h };
+  /* the right thigh's outside, where a carried defuse kit hangs (wearKit): the furthest point out on the right between
+     62 and 84 cm up, near the side seam, in the fitted frame (turned half round: the file's -x is the fighter's right) */
+  const s = HEIGHT / h, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight; let hipX = .16;
+  const legR = new Set(["thighR", "hips"].map(k => mesh.skeleton.bones.findIndex(b => b.name === k)).filter(i => i >= 0));   // the thigh's own skin: a hand hanging beside it is not the thigh
+  for (let v = 0; v < P.count; v++) { const y = (P.getY(v) - bb.min.y) * s, z = -P.getZ(v) * s, x = -P.getX(v) * s; if (!(y > .62 && y < .84 && z > -.08 && z < .1 && x > hipX)) continue;
+    if (SI && SW) { let bi = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = SW.getComponent(v, k); if (w > bw) { bw = w; bi = SI.getComponent(v, k); } } if (!legR.has(bi)) continue; }
+    hipX = x; }
+  return { n, scene, mat, s, y: -bb.min.y * s, hipX: Math.min(hipX + .004, .3) };
 }
 /* the team's rim light (2026-11-24, operator): a fine edge of the team's colour round every fighter, strongest where the
    body turns away from the eye, so a player reads against any wall (vischeck: Ember's desert camo melted into the
@@ -591,19 +616,21 @@ function prepFighter(scene, team, n) {
 export const RIM = { colour: [new THREE.Color(0x4f86d9), new THREE.Color(0xe0a14a)], gain: { value: 2.5 }, power: { value: 4 } };
 const RIMU = new WeakMap();
 function rimShader(sh) {   // one named function for every copy: the same text keeps them on one compiled program
-  const u = RIMU.get(this); sh.uniforms.rimK = u.k; sh.uniforms.rimC = u.c; sh.uniforms.rimG = RIM.gain; sh.uniforms.rimP = RIM.power;
-  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float rimK, rimG, rimP;\nuniform vec3 rimC;")
+  const u = RIMU.get(this); sh.uniforms.rimK = u.k; sh.uniforms.rimC = u.c; sh.uniforms.rimG = RIM.gain; sh.uniforms.rimP = RIM.power; sh.uniforms.sunK = u.s;
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float rimK, rimG, rimP, sunK;\nuniform vec3 rimC;")
     // the smooth surface's normal, not the normal map's: the bumps of the cloth would light up all over the body
-    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += rimC * ( rimK * rimG * pow( 1.0 - saturate( dot( nonPerturbedNormal, normalize( vViewPosition ) ) ), rimP ) );");
+    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += rimC * ( rimK * rimG * pow( 1.0 - saturate( dot( nonPerturbedNormal, normalize( vViewPosition ) ) ), rimP ) );")
+    /* the sun's share of the light, 0..1: client/maplight.js takes it away under a roof, an awning or a balcony */
+    .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n\treflectedLight.directDiffuse *= sunK;\n\treflectedLight.directSpecular *= sunK;");
 }
-function rimmed(root, team) {   // returns the fighter's light switch, 0..1
-  const u = { k: { value: 1 }, c: { value: RIM.colour[team ? 1 : 0] } }, made = new Map();
+function rimmed(root, team) {   // returns the fighter's light switch, 0..1; .s is the sun's share on it (client/maplight.js)
+  const u = { k: { value: 1 }, c: { value: RIM.colour[team ? 1 : 0] }, s: { value: 1 } }, made = new Map();
   root.traverse(o => { if (!o.isMesh || !o.material || !o.material.isMeshStandardMaterial) return;
     let m = made.get(o.material);
     if (!m) { const src = o.material; m = src.clone(); m.userData = {}; m.onBeforeCompile = rimShader; RIMU.set(m, u); made.set(src, m);
       if (src.map) src.map.userData.shared = true; }   // the copy goes when its fighter goes, the body's texture stays
     o.material = m; });
-  const set = v => { u.k.value = v; }; set.u = u.k; return set;
+  const set = v => { u.k.value = v; }; set.u = u.k; set.s = u.s; return set;
 }
 export const CR = { drop: .45, thigh: 1.15, shin: 2.2, lean: 0 };   // the fighter crouch, tuned against the hit boxes
 const AIR = { thigh: .55, shin: 1.1 };   // the jump tuck: sim.js AIR, which the leg hit boxes use, keep both the same
@@ -615,6 +642,7 @@ function fighter(team, F) {
   const rim = rimmed(body, team);   // the body only: the gun in its hands stays as it is
   const bones = {}; body.traverse(o => { if (o.isBone) bones[o.name] = o; });
   root.updateMatrixWorld(true);
+  const kitA = (() => { const hp = root.worldToLocal(bones.hips.getWorldPosition(new THREE.Vector3())); return kitAnchor(root, bones.thighR || bones.hips, F.hipX || .2, hp.y - .16, hp.z + .03); })();   // in the rest pose
   // each bone's rest: its own turn, and its turn in the body's frame, so a turn about the body's axes can be applied to it
   const rest = new Map(), wq = new THREE.Quaternion(), rq = new THREE.Quaternion();
   for (const b of Object.values(bones)) rest.set(b, { p: b.position.clone(), q: b.quaternion.clone(), w: b.getWorldQuaternion(new THREE.Quaternion()) });
@@ -640,7 +668,7 @@ function fighter(team, F) {
   const POLE_R = new THREE.Vector3(.6, -1, .3), POLE_L = new THREE.Vector3(-.8, -1, .1), tR = new THREE.Vector3(), tL = new THREE.Vector3();
 
   return {
-    root, head: bones.head, rim, gun: () => mount.children[0] || null,   // the gun in their hands (its case leaves from its port: client/fx.js)
+    root, head: bones.head, rim, hipX: F.hipX, kitA, gun: () => mount.children[0] || null,   // the gun in their hands (its case leaves from its port: client/fx.js)
     setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); mount.userData.w = w; },
     /* o.move: the walk's direction from the facing (radians, 0 ahead), o.dead: 0..1 into the fall, o.air: 0..1 off the
        ground, o.land: 1..0 just after landing, o.act: { k: reload | cock | throw | plant | defuse, p: 0..1 through it } */
@@ -779,8 +807,9 @@ function codeSoldier(team) {
   const mount = new THREE.Group(); mount.position.set(.1, .32, -.22); spine.add(mount);
   mergeByMaterial(root, new Set([head]));   // fewer draws (2026-11-29): each limb's parts of one material drawn as one
   let held = null; const rim = rimmed(root, team);   // the mount is still empty here: the gun is left out
+  const kitA = kitAnchor(root, legR.h, .215, .79, .03);   // outside the thigh pouch
   return {
-    root, head, rim, gun: () => mount.children[0] || null,
+    root, head, rim, kitA, gun: () => mount.children[0] || null,
     setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); },
     /* speed in m/s, phase grows with distance walked, duck 0..1, pitch in radians */
     pose(speed, phase, duck, pitch) {

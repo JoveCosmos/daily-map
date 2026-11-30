@@ -41,8 +41,8 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   interpolated two updates plus the measured jitter in the past (`interp`, 35-250 ms). It also does rendering, the HUD, the menu, settings and touch controls.
 - **`client/` holds the rest of the client, one module per part:** `core.js` (renderer, scene, camera, URL switches,
   `$`, `nowS`: no game state, safe to import anywhere), `audio.js`, `fx.js`, `talk.js`, `comp.js` (buy menu, lineups,
-  sites, bomb), `radar.js`, `nades.js`, `viewmodel.js` (guns in hand, arms), `killcam.js` and `range.js` (the shooting range's numbers,
-  panel, spray-wall pattern, grenade arc and models table). They import game state from
+  sites, bomb), `radar.js`, `nades.js`, `viewmodel.js` (guns in hand, arms), `killcam.js`, `range.js` (the shooting range's numbers,
+  panel, spray-wall pattern, grenade arc and models table) and `maplight.js` (how a generated map is lit). They import game state from
   `game.js` and `game.js` imports them back. Two rules make that work: **only the module that declares a variable
   assigns it** (an imported binding is read-only; other modules call a setter such as `setBlind`, `recoilFx`,
   `releaseMouse`), and **a module never reads `game.js` state while it loads** (that state does not exist yet; build
@@ -106,6 +106,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   distance and sends it to the echo; `probeEnv` sets the echo from how enclosed the listener is.
 - **Maps** (`maps/<id>.json`) point to a visual mesh, a phone visual and a collision mesh, plus a scale. The server
   loads every map in its list once; the public room rotates through `maps/rotation.json`.
+- **A generated map's light is painted into its texture** (soft daylight, shade under awnings, dark corners). Its files
+  leave metalness unset, which glTF reads as fully metal, so drawn with the file's own material a map is rough metal lit
+  by reflections. `client/maplight.js` has four looks, `?light=grounded|baked|lit|pbr` (`__g.light(mode)` on a debug
+  page): `grounded` the texture as painted with the fighters' shadows on it and the fighters darker under a roof,
+  `baked` the texture alone, `lit` the texture lit again by the sun and sky, `pbr` the file's own material (the default
+  for now, the look the game has had).
 
 ## Rules that keep multiplayer correct
 
@@ -128,8 +134,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 
 ## Traps already hit (do not relearn them)
 
-- A `//` comment added at the end of a line inside a longer line comments out the rest of it (happened three times):
-  use `/* */` when the line goes on. Parse every edited file as a module (acorn) and load the page before calling it done.
+- A `//` comment added at the end of a line inside a longer line comments out the rest of it: use `/* */` when the line
+  goes on. It keeps happening, and four times it went live unnoticed, because the file still parses and the page still
+  loads: the feature just stops (the buy menu, the guns lying on the floor, the knife's sound, the maps' unlit look).
+  Parse every edited file as a module
+  (acorn), load the page, and before a commit read every hit of
+  `grep -n -P '//(?:(?!https?:).)*?;\s+[A-Za-z_$][\w.$\[\]]*\s*(?:=[^=]|\()' *.js client/*.js server/server.js`.
 - A HUD element whose CSS sets `display` ignores the `hidden` attribute: add `#id[hidden]{display:none}` with it.
 - Code-built soldiers and guns are dozens of small meshes, a draw each: `mergeByMaterial` (models.js) joins the ones
   that share a material inside each group (the public build's phone draws 567 to 416). Keep a mesh you look up apart.
@@ -230,7 +240,8 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 - Competitive test settings: `FREEZE`, `ROUND_TIME`, `BOMB_TIME`, `HALF`, `TO_WIN`, `START_MONEY` (shorter matches),
   `BOMB_TO=<name>` (who carries the bomb), `TEST_PLANT=1` (a bomb already on A), `TEST_BOTS=ct,t` (bots per side),
   `DEBUG_COMP=1` (logs the carrier). In a browser, `?autoplay&debug` exposes `window.__g`; `__g.corr()` is the largest
-  prediction correction seen, which should stay at 0 without other players.
+  prediction correction seen, which should stay at 0 without other players; `__g.pk()` lists the pickups lying on the
+  map and how many meshes each draws (0 means only its ring shows).
 - Test-only server settings (never in production): `FAKE_LAG_MS`, `DM_TIME`, `GG_TIME` (Gun Game's clock), `DC_KILLS`
   (kills to finish the daily challenge), `ROUND_TIME`, `TO_WIN`, `SPAWN_AT=<weapon>`,
   `DEBUG_BOTS=1` (logs what bots decide every 30 s; an empty room pauses, so keep a client connected; `DEBUG_BOTS=2`
