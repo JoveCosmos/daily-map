@@ -4,7 +4,7 @@ import { dotTex } from "./fx.js";
 import { NADE, NADES, clamp } from "../sim.js";
 import { scene, nowS, $, camera } from "./core.js";
 import { gunModel } from "../models.js";
-import { AC, dest, CLIPS, playClip } from "./audio.js";
+import { AC, OUT, dest, CLIPS, playClip } from "./audio.js";
 import { others, me } from "../game.js";
 /* ── grenades, smoke and fire (2026-11-14): drawn from the server's lists in every update ───────────────────────── */
 let blindLeft = 0; const setBlind = v => { blindLeft = v; };   // seconds of flashbang blindness left
@@ -49,13 +49,25 @@ function boomSound(vol) { if (CLIPS.boom1) { playClip("boom" + (1 + Math.random(
 function flashSound(vol) { if (!playClip("pop", 1.2 * vol, 1.15)) noiseHit(1.1 * vol, .25, 6000, 3); }
 const fxVol = p => clamp(1 - new THREE.Vector3(...p).distanceTo(camera.position) / 60, .05, 1);
 
-/* footsteps: a dull thud every stride at running speed (walking and crouching are silent, as in CS), quieter far away */
-function step(vol, heavy) { if (!AC || vol < .02) return;
-  if (CLIPS.step1) { playClip("step" + (1 + Math.random() * 6 | 0), vol * (heavy ? 1.1 : .8), (heavy ? .82 : .92) + Math.random() * .16); if (heavy) playClip("step" + (1 + Math.random() * 6 | 0), vol * .6, .7); return; }   // recorded steps on stone (2026-11-16)
+/* footsteps: a dull thud at running speed (walking and crouching are silent, as in CS), quieter far away.
+   Re-levelled 2026-12-01 after measuring the mix (K-weighted loudness at the master, the game's own sound calls in headless
+   Chrome): the step recordings are mastered hotter than the gunshots (about -12 dB over 50 ms against -14 to -18) and were
+   played near a gunshot's gain, one every 0.98 m. Your own steps came 4 dB under your AK spray and above your pistols and the
+   AWP; a bot running 3 to 8 m away was as loud as its own AK; you and three bots running (-12.8) were louder than your AK
+   spray (-13.8), so the steps hid the shooting. Now a step sounds every second footfall (STRIDE: 1.96 m, about 3 a second at
+   a run, as CS's 0.3 s), your own 9 dB lower and dulled to 2 kHz (feet under the gun, not the front of the mix), another
+   player's falling with distance (half at about 6 m, gone at 32 m); a landing is louder than a step. vol is the clip's own gain */
+const STRIDE = 2 * Math.PI;   /* walk phase from one step sound to the next (sim.js GAIT a metre: 1.96 m) */
+let FEET = null;
+const feet = () => { if (!FEET && AC) { FEET = AC.createBiquadFilter(); FEET.type = "lowpass"; FEET.frequency.value = 2000; FEET.Q.value = .5; FEET.connect(OUT); } return FEET; };
+function step(vol, heavy, to) { if (!AC || vol < .01) return; const out = to || dest();
+  if (CLIPS.step1) { playClip("step" + (1 + Math.random() * 6 | 0), vol, (heavy ? .82 : .92) + Math.random() * .16, out); if (heavy) playClip("step" + (1 + Math.random() * 6 | 0), vol * .55, .7, out); return; }   /* recorded steps on stone (2026-11-16) */
   const t = AC.currentTime, n = AC.sampleRate * .07 | 0, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 4);
-  const s = AC.createBufferSource(); s.buffer = b; const f = AC.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 500 + Math.random() * 200; const g = AC.createGain(); g.gain.value = .45 * vol; s.connect(f).connect(g).connect(dest()); s.start(t); }
-const stepVol = p => clamp(1 - p.distanceTo(camera.position) / 32, 0, 1);
+  const s = AC.createBufferSource(); s.buffer = b; const f = AC.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 500 + Math.random() * 200; const g = AC.createGain(); g.gain.value = .56 * vol; s.connect(f).connect(g).connect(out); s.start(t); }
+const stepVol = p => { const d = p.distanceTo(camera.position); return d >= 32 ? 0 : .5 * (1 - (d / 32) ** 2) / (1 + d / 6); };
+const ownStep = (land = false) => step(land ? .27 : .14, land, feet());   /* yours: a step, or a landing */
+const otherStep = (p, land = false) => step(land ? Math.min(.5, stepVol(p) * 1.25) : stepVol(p), land);   /* another player's, called inside at(p) */
 /* where a hit came from: a red arc around the crosshair, pointing at the shooter */
 function hurtFrom(id) { const o = others.get(id); if (!o) return; const d = o.model.g.position.clone().sub(me.pos), a = Math.atan2(-d.x, -d.z) - me.yaw;
   const el = $("dmgdir"); el.style.transform = `translate(-50%,-50%) rotate(${-a}rad)`; el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 900); }
-export { blindLeft, setBlind, FX, makeSmoke, makeFire, dropFx, syncFx, tickFx, smokeBetween, noiseHit, boomSound, flashSound, fxVol, step, stepVol, hurtFrom };
+export { blindLeft, setBlind, FX, makeSmoke, makeFire, dropFx, syncFx, tickFx, smokeBetween, noiseHit, boomSound, flashSound, fxVol, step, stepVol, ownStep, otherStep, STRIDE, hurtFrom };

@@ -12,7 +12,7 @@ import { flashTex, dotTex, tracer, flashAt, puff, parts, decal, sparks, impact, 
 import { buyMenu, BUY, buyKey, onTap, beep, SITES_C, bombObj, setLineups, setSites, TMO, syncComp, itemName, drawBuy, tickComp, tickLineups, LU } from "./client/comp.js";
 import { radarMap, drawRadar } from "./client/radar.js";
 import { openChat, radioMenu, CHAT, sendRadio, sendPing, onTalk, chatLine, tickTalk, PINGS } from "./client/talk.js";
-import { setBlind, syncFx, fxVol, flashSound, boomSound, blindLeft, noiseHit, hurtFrom, smokeBetween, step, stepVol, tickFx, FX } from "./client/nades.js";
+import { setBlind, syncFx, fxVol, flashSound, boomSound, blindLeft, noiseHit, hurtFrom, smokeBetween, step, stepVol, ownStep, otherStep, STRIDE, tickFx, FX } from "./client/nades.js";
 import { initViews, rebuildViews, sleeve, gunTip, tipCam, tipFor, VIEW, gun, GUNPOS, muzzle, ARMS, poseArms } from "./client/viewmodel.js";
 import { silPhase, silTicks } from "./client/hands.js";
 import { KC, specNext, kcGot, hlGot, kcBegin, kcActive, kcEnd, spectating, kcCamera, kcBodies, specList } from "./client/killcam.js";
@@ -443,8 +443,8 @@ function onEvent(e) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: e.n ? 0xffffff : 0xffb25a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); sp.position.copy(p); sp.scale.setScalar(e.n === 2 ? 14 : e.n === 3 ? .8 : e.n ? 2.4 : 3.2); sp.userData = { v: new THREE.Vector3(), life: e.n === 2 ? .4 : e.n ? .08 : .14, age: 0, flash: true }; scene.add(sp); parts.push(sp);
     if (e.n !== 1) { puff(p, 0x6b625a, e.n === 2 ? 40 : 14, e.n === 2 ? 1.6 : .6, 1.4); shake = Math.max(shake, e.n === 2 ? 1 : near); } at(p, () => (e.n === 1 ? flashSound : boomSound)(e.n === 2 ? 1.6 : v)); }
   else if (e.k === "flashed" && e.id === myId) { setBlind(Math.max(blindLeft, e.d)); tink(3100); }
-  else if (e.k === "smoke") at(new THREE.Vector3(...e.p), () => noiseHit(.5 * fxVol(e.p), 2.2, 1800, .6));
-  else if (e.k === "fire") at(new THREE.Vector3(...e.p), () => noiseHit(.7 * fxVol(e.p), .7, 1200, 1.2));
+  else if (e.k === "smoke") at(new THREE.Vector3(...e.p), () => noiseHit(.28 * fxVol(e.p), 2.2, 1800, .6));   /* 2026-12-01: 5 dB lower, its 2.2 s hiss was as loud as a shot at 8 m */
+  else if (e.k === "fire") at(new THREE.Vector3(...e.p), () => noiseHit(.5 * fxVol(e.p), .7, 1200, 1.2));
   else if (e.k === "fizzle") at(new THREE.Vector3(...e.p), () => noiseHit(.4 * fxVol(e.p), .5, 3000, 1.5));
   else if (e.k === "bounce") { if (new THREE.Vector3(...e.p).distanceTo(camera.position) < 25) at(new THREE.Vector3(...e.p), () => tink(e.n === 3 ? 700 : 1400)); }
   else if (e.k === "bandage" && e.id === myId) { tink(1500); feed("Bandaged, +40 health"); }
@@ -577,7 +577,7 @@ function drawOthers() {
     const g = o.model.g, duck = s0.duck + (s1.duck - s0.duck) * k, pitch = s0.pitch + (s1.pitch - s0.pitch) * k;
     const pos = new THREE.Vector3(x, y, z), moved = o.model.last ? Math.hypot(pos.x - o.model.last.x, pos.z - o.model.last.z) : 0; o.model.last = pos;
     const was = o.model.phase; o.model.phase += moved * GAIT; const speed = Math.hypot(s1.vx, s1.vz);
-    if (speed > 3.5 && s1.alive && Math.floor(was / Math.PI) !== Math.floor(o.model.phase / Math.PI)) at(o.model.g.position, () => step(stepVol(o.model.g.position)));
+    if (speed > 3.5 && s1.alive && Math.floor(was / STRIDE) !== Math.floor(o.model.phase / STRIDE)) at(o.model.g.position, () => otherStep(o.model.g.position));   /* a step sound every second footfall (client/nades.js) */
     g.visible = !!o.vis && !o.gone && o.id !== SPEC.id; g.position.set(x, y, z); g.rotation.y = lerpAng(s0.yaw, s1.yaw, k);
     o.vy = g.rotation.y; o.vp = pitch; o.vd = duck;   // their view, for spectating
     // the walk's direction from the facing, for the legs; a death plays over 0.8 s: the knees fold, then the body tips over
@@ -589,7 +589,7 @@ function drawOthers() {
     const gd = s1.ga != null && s0.ga != null ? Math.atan2(Math.sin(s1.ga - s0.ga), Math.cos(s1.ga - s0.ga)) : 0, gph = s1.ga != null ? (s0.ga ?? s1.ga) + gd * k : o.model.phase;
     // in the air from the server's own flag, as the leg hit boxes are; a landing gives at the knees for a quarter second
     const air = s1.alive ? s0.air + (s1.air - s0.air) * k : 0;
-    if (o.model.air > .5 && air <= .5) { o.model.landT = nowS(); ACTN.land = (ACTN.land || 0) + 1; if (s1.alive) at(o.model.g.position, () => step(Math.min(1, stepVol(o.model.g.position) * 1.4), true)); }   // their landing is heard, as in CS (audit 2026-11-23; it was silent)
+    if (o.model.air > .5 && air <= .5) { o.model.landT = nowS(); ACTN.land = (ACTN.land || 0) + 1; if (s1.alive) at(o.model.g.position, () => otherStep(o.model.g.position, true)); }   // their landing is heard, as in CS (audit 2026-11-23; it was silent)
     o.model.air = air; const land = o.model.landT ? Math.max(0, 1 - (nowS() - o.model.landT) / .25) : 0;
     o.model.sd.pose(s1.alive ? speed : 0, gph, duck, s1.alive ? pitch : 0, { move: mvA, dead: dd, air, land: Math.sin(land * Math.PI), act: actNow(o, s1, speed) });
     if (o.model.sd.rim) o.model.sd.rim(1 - Math.min(1, dd * 2));   // the team's rim light goes out as they fall (models.js RIM)
@@ -654,12 +654,12 @@ function render(dt) {
     SNDST.rl = me.reloadAt || SNDST.rl; SNDST.sl = me.silAt || SNDST.sl;
     if (SNDST.last && p0[0] === me.w && p0[4] === "0" && me.silAt && W0.silencer) silencerSound(!silOn(me), silOn(me) ? W0.silencer.detach : W0.silencer.attach, silTicks(!silOn(me)));
     if (SNDST.last && p0[0] !== me.w) { if (me.w === "knife" && CLIPS.knife_draw) playClip("knife_draw", .45, 1); else clack(.3, 3200); }                                  // a draw
-    if (SNDST.last && p0[1] === "0" && me.reloadAt) { reloadSound(.55, me.w, "me", Math.min((W0.mag || 0) - me.mag, me.res)); if (isRange()) rangeReload(); }   // the range: a new magazine, a clean wall
+    if (SNDST.last && p0[1] === "0" && me.reloadAt) { reloadSound(.44, me.w, "me", Math.min((W0.mag || 0) - me.mag, me.res)); if (isRange()) rangeReload(); }   // the range: a new magazine, a clean wall
     if (SNDST.last && p0[2] === "0" && me.cock) pinSound(1);
-    if (SNDST.last && p0[3] === "0" && me.landed) step(.75, true);                          // the landing
+    if (SNDST.last && p0[3] === "0" && me.landed) ownStep(true);                            // the landing
     SNDST.last = st; SNDST.dead = false; }
   else if (!SNDST.dead) { SNDST.dead = true; hush("me"); }   // a death stops a reload's or a silencer's sound under way
-  if (me.alive && me.onGround && sp > 3.5) { myStep += sp * dt * 3.2; if (myStep > Math.PI) { myStep -= Math.PI; step(.5); } }
+  if (me.alive && me.onGround && sp > 3.5) { myStep += sp * dt * GAIT; if (myStep > STRIDE) { myStep -= STRIDE; ownStep(); } }   /* your steps: every 1.96 m (client/nades.js) */
   tickParts(dt); tickShells(dt); probeEnv(); if (isRange()) rangeTick(dt); if (muzzleLight && muzzleLight.intensity > 0) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 700); tickFx(dt); tickDmg(); drawRadar(); tickComp(dt); tickTalk();
   gun.visible = ((me.alive || nowS() - diedAt < .45) && !scoped) || !!spec || kc; if (!me.alive && !kc) { gun.position.y -= de * .5; gun.rotation.z += de * 1.1; } muzzle.visible = flash > 0 && (kc ? !(WEAPONS[KC.w] || {}).melee : !W0.melee && !scoped); muzzle.material.rotation = Math.random() * 6;
   if (muzzle.visible) muzzle.position.copy(tipCam(kc ? KC.w : spec ? spec.w : me.w));   /* the flash on the muzzle as the gun is posed now (viewmodel.js tipCam) */

@@ -131,6 +131,14 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   replayed echo sounded like a drum machine).
   Anything with a place in the world plays through `at(pos, fn)`, which pans it, muffles it behind walls, delays it by
   distance and sends it to the echo; `probeEnv` sets the echo from how enclosed the listener is.
+  `at()` never makes a sound quieter with distance: the caller's volume is the only falloff (`stepVol` for steps,
+  `1 - d / 60` for shots). Levels are measured, not guessed: the recordings differ by up to 17 dB (the step clips are
+  mastered hotter than the gunshots, the slide 17 dB hotter than the charging handle), so `TRIM` in `playClip` evens out
+  the mechanism clips, and a new clip or a new volume is checked with `tools/mixcheck.mjs`. Footsteps sound every second
+  footfall (`STRIDE`, 1.96 m, about 3 a second at a run) and sit well under the shooting: yours through a 2 kHz low-pass
+  (`ownStep`), other players' falling with distance (`otherStep`); your reload under the gun's shot. The output ends in a
+  limiter on its top 1 dB (`LIM`). Before 2026-12-01 your own steps were 4 dB under your AK spray and you and three bots
+  running drowned it.
 - **Maps** (`maps/<id>.json`) point to a visual mesh, a phone visual (fewer triangles, the same UVs), the visual's
   texture as its own file for phones (`visualTex`) and a collision mesh, plus a scale. The server
   loads every map in its list once; the public room rotates through `maps/rotation.json`.
@@ -271,6 +279,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   (how the fighters stand out; `SHOT=<prefix>` saves a few views).
 - With a test server running: `server/nadetest.mjs` (all grenades through the protocol), `server/comptest.mjs` (a
   Competitive match with bots: buying, plants, defuses, halftime), `server/nettest.mjs` (hit registration).
+- The sound mix, with a test server running: `node --experimental-websocket tools/mixcheck.mjs [url]` plays the game's own
+  sound calls in a headless browser and measures how loud each comes out (K-weighted loudness at the output: your steps,
+  shots, reloads and landing, other players' steps and shots at 3 to 40 m, an HE, you and three bots running), then checks
+  the mix: your steps 12 dB under your AK spray, the running crowd 8 dB under it, a bot's steps 6 dB under its shots,
+  faint at 25 m, a reload 3 dB under the gun's shot, nothing clipping but an HE's half dB. `tools/mixtests.js` repeats
+  game.js's volumes: change the two together.
 
 - Run the server (`cd server && npm install && node server.js`), open `http://127.0.0.1:8945/`.
 - `?autoplay&debug` starts a game straight away and exposes debug state, for scripted tests. It never captures the

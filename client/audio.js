@@ -4,7 +4,11 @@ import { camera, TOUCH, nowS, $ } from "./core.js";
 import { clamp, WEAPONS } from "../sim.js";
 import { SET, W, noiseHit, others, me } from "../game.js";
 /* ── sound ───────────────────────────────────────────────────────────────────── */
-let AC = null, OUT = null, MG = null; function audio() { if (!AC) try { AC = new AudioContext(); OUT = AC.createBiquadFilter(); OUT.type = "lowpass"; OUT.frequency.value = 20000; MG = AC.createGain(); MG.gain.value = SET.vol / 100; OUT.connect(MG).connect(AC.destination); VERB = AC.createGain(); for (const k of ["open", "room"]) { const c = AC.createConvolver(); c.buffer = echoTail(k); ENV[k] = AC.createGain(); ENV[k].gain.value = k === "open" ? .55 : 0; VERB.connect(ENV[k]).connect(c).connect(OUT); } loadClips(); } catch (e) {} if (AC && AC.state === "suspended") AC.resume(); }
+/* LIM (2026-12-01): the last stage, a limiter on the top 1 dB: a bot's AK burst 3 m away came out 0.7 dB over full scale and an
+   HE 10 m away 1.9 dB over, and the output clipped (a crackle on the loudest moments). Now the burst stays under it and an HE
+   goes over by half a dB for a few samples at most (the compressor is not a brick wall); under -1 dB it does nothing */
+let AC = null, OUT = null, MG = null, LIM = null; function audio() { if (!AC) try { AC = new AudioContext(); OUT = AC.createBiquadFilter(); OUT.type = "lowpass"; OUT.frequency.value = 20000; MG = AC.createGain(); MG.gain.value = SET.vol / 100;
+  LIM = AC.createDynamicsCompressor(); LIM.threshold.value = -1; LIM.knee.value = 0; LIM.ratio.value = 20; LIM.attack.value = 0; LIM.release.value = .1; OUT.connect(MG).connect(LIM).connect(AC.destination); VERB = AC.createGain(); for (const k of ["open", "room"]) { const c = AC.createConvolver(); c.buffer = echoTail(k); ENV[k] = AC.createGain(); ENV[k].gain.value = k === "open" ? .55 : 0; VERB.connect(ENV[k]).connect(c).connect(OUT); } loadClips(); } catch (e) {} if (AC && AC.state === "suspended") AC.resume(); }
 /* where a sound comes from: other players' shots and steps are panned left/right by their bearing and dulled when
    behind you, so you can hear where a fight or a footstep is. at(pos, fn) routes every sound fn makes through a
    panner + low-pass placed for pos; your own sounds stay centred */
@@ -61,8 +65,13 @@ function loadClips() { if (clipsAsked || !AC) return; clipsAsked = true;
 /* since 2026-11-29 each gun's clip is in its profile (weapons.js audio.clip); a silencer can name its own (the USP-S's
    suppressed recording) or none, and then the synthesizer below makes the silenced shot */
 const GUNCLIP = Object.fromEntries(Object.entries(WEAPONS).filter(([, W0]) => W0.clip).map(([w, W0]) => [w, W0.clip]));
+/* the mechanism recordings evened out (2026-12-01): mastered from -4.8 (slide) to -22 dB (charge) over 50 ms where the gunshots
+   sit at -14 to -18, so a reload measured louder than the gun's own shot (AK -17.2 against -20.7, Glock -15.5 against -23.9)
+   and the empty gun's click as loud as a Glock shot. Each is brought near -16 dB here (a boost at most 3 dB), and the callers
+   set how loud a reload is: under the shot */
+const TRIM = { mag_out: .77, mag_in: .38, slide: .275, charge: 1.41, click: .81, bolt_back: 1.27, bolt_fwd: .84 };
 function playClip(name, vol, rate = 1, to = dest()) { const b = CLIPS[name]; if (!AC || !b) return false;
-  const s = AC.createBufferSource(); s.buffer = b; s.playbackRate.value = rate; const g = AC.createGain(); g.gain.value = vol; s.connect(g).connect(to); s.start(); return true; }
+  const s = AC.createBufferSource(); s.buffer = b; s.playbackRate.value = rate; const g = AC.createGain(); g.gain.value = vol * (TRIM[name] || 1); s.connect(g).connect(to); s.start(); return true; }
 function gunClip(w, vol, near, c = GUNCLIP[w], sil = false) { if (!c) return false; const k = c[0] + (near ? "_near" : "_far") + (Math.random() < .5 ? 1 : 2);
   const name = CLIPS[k] ? k : c[0] + (near ? "_near" : "_far") + 1;
   if (!playClip(name, vol * (near ? .85 : 1.05), c[1] * (.97 + Math.random() * .06))) return false;
@@ -240,7 +249,7 @@ function tickDmg() { const now = nowS(), w = innerWidth, h = innerHeight, V = ne
     V.copy(n.p).project(camera); const vis = V.z < 1; n.el.style.opacity = vis ? (1 - a * a).toFixed(2) : 0;
     n.el.style.transform = `translate(${((V.x + 1) / 2 * w).toFixed(0)}px,${((1 - V.y) / 2 * h - a * 34).toFixed(0)}px) translate(-50%,-50%) scale(${(1.15 - Math.min(a * 3, 1) * .15).toFixed(2)})`; } }
 /* pulling the trigger on an empty gun: the hammer falls on nothing */
-let dryAt = 0; function dryFire() { const W0 = WEAPONS[me.w] || {}; if (!AC || !me.alive || me.mag > 0 || me.reloadAt || W0.melee || W0.nade || W0.c4 || nowS() - dryAt < .25) return; dryAt = nowS(); playClip("click", .55, 1.5); }
+let dryAt = 0; function dryFire() { const W0 = WEAPONS[me.w] || {}; if (!AC || !me.alive || me.mag > 0 || me.reloadAt || W0.melee || W0.nade || W0.c4 || nowS() - dryAt < .25) return; dryAt = nowS(); playClip("click", .38, 1.5); }
 function tink(freq = 1800) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq; g.gain.setValueAtTime(.15, t); g.gain.exponentialRampToValueAtTime(.001, t + .12); o.connect(g).connect(dest()); o.start(t); o.stop(t + .13); }
 
-export { GunSynth, silencerSound, hush, laterN, AC, OUT, MG, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };
+export { GunSynth, silencerSound, hush, laterN, AC, OUT, MG, LIM, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };

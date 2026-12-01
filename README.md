@@ -132,7 +132,7 @@ server/*test.mjs        tests: netcode (nettest), weapons and movement (feeltest
 maps/                   map definitions and their meshes
 sounds/                 recorded gunshots, reloads, footsteps and explosions, all CC0 (see SOUNDS.md)
 models/                 public-domain gun models and the first-person arms rig (see MODELS.md)
-tools/                  the map pipeline and its checks, and handlab (the first-person hands, gun by gun)
+tools/                  the map pipeline and its checks, handlab (the first-person hands, gun by gun) and mixcheck (how loud each sound comes out)
 vendor/                 three.js, three-mesh-bvh, spark
 ```
 
