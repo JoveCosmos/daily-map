@@ -85,8 +85,16 @@ const SPW = spawnPoints(W), SIDE = SPW.side; W.spawnOk = SPW.ok;
 log(`[${code}] team sides: ${SIDE[0].length} / ${SIDE[1].length} spawn points` + (SPW.good[0] < SIDE[0].length || SPW.good[1] < SIDE[1].length ? ` (only ${SPW.good[0]} / ${SPW.good[1]} clear of the edge and in room: the best kept)` : ""));
 let DUEL = null;
 if (process.env.DUEL === "1") {
-  const A = W.nodes[W.spawn[0][0]], up = p => p.clone().setY(p.y + 1.4);
-  const B = W.nodes.find(n => { const d = n.p.distanceTo(A.p); return d > 12 && d < 18 && W.clear(up(A.p), up(n.p)) && (() => { const ab = n.p.clone().sub(A.p).setY(0).normalize(), side = new THREE.Vector3(-ab.z, 0, ab.x).multiplyScalar(4.5); return W.clear(up(n.p).add(side), up(A.p)) && W.clear(up(n.p).sub(side), up(A.p)) && W.clear(up(n.p), up(n.p).add(side)) && W.clear(up(n.p), up(n.p).sub(side)); })(); });
+  /* the lane is clear where the shots go (2026-12-01): from the shooter's eye to the runner's stomach, chest and neck
+     anywhere across its strafe (4.5 m either way), and the strafe itself at knee and shoulder height. A line at 1.4 m at
+     both ends passed over a crate that the real shots, coming down from the eye at 1.63 m to the chest, struck: on
+     standin a third of nettest's shots hit it and counted as misses */
+  const A = W.nodes[W.spawn[0][0]], up = (p, h) => p.clone().setY(p.y + h), eyeA = up(A.p, C.eyeStand);
+  const B = W.nodes.find(n => { const d = n.p.distanceTo(A.p); if (!(d > 12 && d < 18)) return false;
+    const ab = n.p.clone().sub(A.p).setY(0).normalize(), side = new THREE.Vector3(-ab.z, 0, ab.x);
+    for (let k = -4.5; k <= 4.5; k += .5) for (const h of [.9, 1.2, 1.5]) if (!W.clear(eyeA, up(n.p, h).addScaledVector(side, k))) return false;   // every half metre: a barrel fits between wider steps
+    for (const h of [.5, 1.4]) if (!W.clear(up(n.p, h).addScaledVector(side, -4.5), up(n.p, h).addScaledVector(side, 4.5))) return false;
+    return true; });
   if (!B) { log(`DUEL: no clear 12-18 m lane on ${MAP_ID}; run the test server with ROTATION=standin`); process.exit(1); }   // 2026-11-16: it used to put both on one spot and every number it gave was wrong
   DUEL = [A, B]; log("duel spawns", A.p.toArray().map(x => x.toFixed(1)).join(","), "/", B.p.toArray().map(x => x.toFixed(1)).join(","), "distance", B.p.distanceTo(A.p).toFixed(1));
 }
@@ -316,7 +324,7 @@ function damage(v, by, dmg, head, pen, part, Wp, wid, fl = {}) {
   if (by !== v) { v.dmgBy.set(by.id, (v.dmgBy.get(by.id) || 0) + real); if (by.team !== v.team) by.dealt += real; }   // what this life took, from whom (assists, damage)
   v.s.hp = Math.max(0, v.s.hp - dmg); events.push({ k: "hit", id: v.id, by: by.id, d: real, h: head ? 1 : 0, pn: pen ? 1 : 0, pt: part ? part[0] : "" });   // pt: the zone (head, body, stomach, arm, leg), for the range's numbers
   if (v.bot && !v.seen && by !== v && by.s) botSees(v, by);   // shot: it turns on whoever did it
-  if (v.s.hp <= 0 && v.s.alive) { if (GG) {} else if (v.s.prim) dropWeapon(v.s.prim, v.s.pos, ...held(v.s, v.s.prim)); else if (COMP && v.s.sec) { dropWeapon(v.s.sec, v.s.pos, ...held(v.s, v.s.sec)); v.s.sec = null; }   // CS: the primary, or the pistol if none
+  if (v.s.hp <= 0 && v.s.alive) { if (GG) {} else if (v.s.prim) dropWeapon(v.s.prim, v.s.pos, ...held(v.s, v.s.prim), flipped(v.s, v.s.prim)); else if (COMP && v.s.sec) { dropWeapon(v.s.sec, v.s.pos, ...held(v.s, v.s.sec), flipped(v.s, v.s.sec)); v.s.sec = null; }   // CS: the primary, or the pistol if none
      v.s.prim = null; v.s.cock = 0; v.s.alive = false; v.deaths++; if (by !== v) by.kills += by.team === v.team ? -1 : 1;   // a team kill costs a kill
      v.respawnAt = DMLIKE ? (RANGE && RG.drill && v.bot ? 0 : time + (RANGE ? 1 : RESPAWN)) : 0; /* the drill keeps a fallen target down until it pops it again (time + 0 stood it straight back up at its mark) */ if (DMLIKE && by.team !== v.team) G.sc[by.team]++; if (SLOT != null) { if (!by.bot && by.team !== v.team) boardHit(SLOT, MAP_ID, by.name, 1, 0); if (!v.bot) boardHit(SLOT, MAP_ID, v.name, 0, 1); }
      // an assist, as CS counts it: another enemy of the victim who did 41 or more this life, or whose flash has it blind
@@ -498,7 +506,7 @@ function botKeys(b, s, D, o = {}) {   // the command: D is the way to walk (a wo
 function botRun(b, cmd) {
   const s = b.s, ra0 = s.reloadAt, g0 = s.onGround; move(W, s, cmd); if (!g0 && s.onGround) b.landAt = time;
   const shot = weapon(s, cmd, time, (b.id * 100003 + tick) >>> 0);
-  if (!ra0 && s.reloadAt) events.push({ k: "reload", id: b.id, w: WIDS.indexOf(s.w) });
+  if (!ra0 && s.reloadAt) events.push(reloadEv(b));
   if (shot && !shot.nade) { b.protect = 0; if (b.burstLeft > 0 && --b.burstLeft === 0) b.pauseUntil = time + .25 + Math.random() * .25;
     for (const d of shot.dirs || [shot.dir]) resolveShot(b, d, time, !!shot.melee, { sil: shot.sil }, shot.w); }
 }
@@ -642,9 +650,13 @@ if (!W.layout) { const PK = []; let pkId = 1;   // the layout once per map; each
 if (!ROUNDS && !RANGE) for (const x of W.layout) PK.push({ ...x, id: pkId++, p: x.p.clone(), at: 0 });
 /* a new round or match starts with every pickup back and nothing dropped lying around */
 function resetPickups() { for (let i = PK.length - 1; i >= 0; i--) { if (!PK[i].home) PK.splice(i, 1); else PK[i].at = 0; } NG.length = SMOKES.length = FIRES.length = DECOYS.length = 0; }
-function dropWeapon(w, pos, mag, res) {
-  PK.push({ id: pkId++, kind: 0, w, p: pos.clone(), home: false, mag, res, until: time + 30, at: 0 });
+function dropWeapon(w, pos, mag, res, fl = false) {   // fl: its silencer turned from how it comes (setFlip on pickup)
+  PK.push({ id: pkId++, kind: 0, w, p: pos.clone(), home: false, mag, res, fl, until: time + 30, at: 0 });
   const dropped = PK.filter(x => !x.home); if (dropped.length > 24) PK.splice(PK.indexOf(dropped[0]), 1);
+}
+/* a reload, heard by those near; n (2026-12-01): the shells a shotgun will load this time (the page played four whatever went in) */
+function reloadEv(e) { const s = e.s, W0 = WEAPONS[s.w] || {};
+  return { k: "reload", id: e.id, w: WIDS.indexOf(s.w), n: W0.shell ? Math.max(0, Math.min(W0.mag - s.mag, s.res)) : undefined };
 }
 const near = (s, p, r) => Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < r && Math.abs(s.pos.y - p.y) < 1.3;
 function usePickups(e, cmd) {
@@ -660,8 +672,8 @@ function usePickups(e, cmd) {
   let best = null, bd = 1.6; for (const x of PK) if (x.kind === 0 && !x.at) { const d = Math.hypot(s.pos.x - x.p.x, s.pos.z - x.p.z); if (d < bd && Math.abs(s.pos.y - x.p.y) < 1.3) { bd = d; best = x; } }
   if (!best) return;
   const mine = WEAPONS[best.w].slot === "s" ? s.sec : s.prim;
-  if (mine) dropWeapon(mine, s.pos, ...held(s, mine));
-  equip(s, best.w, best.mag, best.res); s.deployUntil = e.clock + WEAPONS[best.w].deploy;
+  if (mine) dropWeapon(mine, s.pos, ...held(s, mine), flipped(s, mine));
+  equip(s, best.w, best.mag, best.res); setFlip(s, best.w, best.fl); s.deployUntil = e.clock + WEAPONS[best.w].deploy;
   if (best.home) best.at = time + best.respawn; else PK.splice(PK.indexOf(best), 1);
   events.push({ k: "pick", id: e.id, g: WIDS.indexOf(best.w) });
 }
@@ -745,8 +757,13 @@ const PRICE = { glock: [200, 1], usp: [200, 0], p250: [300], fiveseven: [500, 0]
                 vest: [650], vesthelm: [1000], he: [300], flash: [200], smoke: [300], molotov: [400, 1], incendiary: [600, 0], decoy: [50], kit: [400, 0], zeus: [200] };
 const REWARD = { knife: 1500, mp9: 600, mac10: 600, mp7: 600, ump: 600, nova: 900, xm1014: 900, awp: 100, zeus: 0 };   // everything else 300 (rifles, pistols, grenades)
 const pay = (e, x) => { e.money = clamp((e.money || 0) + x, 0, CM.maxMoney); };
+/* a gun's silencer as it was left (2026-12-01): sim.js silOn reads pflip / sflip, which name the primary / pistol whose
+   silencer is turned from how the gun comes, and equip() clears them for a fresh gun; CS keeps the gun's own state, through
+   the next round for a survivor and on a dropped gun for whoever picks it up (until now each round put it back) */
+const flipped = (s, id) => !!id && (id === s.prim ? s.pflip : id === s.sec ? s.sflip : "") === id;
+function setFlip(s, id, on) { if (!on || !id) return; if (id === s.prim) s.pflip = id; else if (id === s.sec) s.sflip = id; }
 /* a player's kit at a round's start: the team pistol and knife; a survivor keeps what it had (CS) */
-function kitOf(e) { const s = e.s; return { zeus: s.zeus, prim: s.prim, pa: s.prim ? held(s, s.prim) : null, sec: s.sec, sa: s.sec ? held(s, s.sec) : null, nades: { ...s.nades }, armor: s.armor, helmet: s.helmet, kit: e.kit }; }
+function kitOf(e) { const s = e.s; return { zeus: s.zeus, prim: s.prim, pa: s.prim ? held(s, s.prim) : null, pf: flipped(s, s.prim), sec: s.sec, sa: s.sec ? held(s, s.sec) : null, sf: flipped(s, s.sec), nades: { ...s.nades }, armor: s.armor, helmet: s.helmet, kit: e.kit }; }
 function rtKit(e) {   // Retakes' loadout: everyone the same tier this round
   const s = e.s; compKit(e, null);
   if (G.rtPistol) { equip(s, e.team ? "glock" : "usp"); equip(s, "deagle"); s.armor = 100; }
@@ -756,7 +773,7 @@ function rtKit(e) {   // Retakes' loadout: everyone the same tier this round
 function compKit(e, keep) {
   const s = e.s; s.prim = null; s.pa = [0, 0]; s.c4 = false; s.zeus = false; s.burstOn = false; for (const n of NADES) s.nades[n] = 0; s.armor = 0; s.helmet = false; e.kit = false;
   equip(s, e.team ? "glock" : "usp"); s.last = "knife";
-  if (keep) { if (keep.sec) equip(s, keep.sec, ...keep.sa); if (keep.prim) equip(s, keep.prim, ...keep.pa); Object.assign(s.nades, keep.nades); s.armor = keep.armor; s.helmet = keep.helmet; e.kit = keep.kit; s.zeus = keep.zeus; }
+  if (keep) { if (keep.sec) equip(s, keep.sec, ...keep.sa); if (keep.prim) equip(s, keep.prim, ...keep.pa); setFlip(s, keep.sec, keep.sf); setFlip(s, keep.prim, keep.pf); Object.assign(s.nades, keep.nades); s.armor = keep.armor; s.helmet = keep.helmet; e.kit = keep.kit; s.zeus = keep.zeus; }
   s.last = s.prim ? s.sec : "knife";
 }
 /* buying: CS's rules - in the buy zone, in freeze time or the first 20 s, with the money; a gun replaces (drops) the one in
@@ -776,7 +793,7 @@ function buy(e, item) {
   pay(e, -price);
   if (item === "vest") s.armor = 100; else if (item === "vesthelm") { s.armor = 100; s.helmet = true; } else if (item === "kit") e.kit = true; else if (item === "zeus") s.zeus = true;
   else if (NADES.includes(item)) s.nades[item]++;
-  else { const mine = WEAPONS[item].slot === "s" ? s.sec : s.prim; if (mine && !RANGE) dropWeapon(mine, s.pos, ...held(s, mine)); equip(s, item); s.deployUntil = (e.bot ? time : e.clock) + WEAPONS[item].deploy;
+  else { const mine = WEAPONS[item].slot === "s" ? s.sec : s.prim; if (mine && !RANGE) dropWeapon(mine, s.pos, ...held(s, mine), flipped(s, mine)); equip(s, item); s.deployUntil = (e.bot ? time : e.clock) + WEAPONS[item].deploy;
     if (RANGE && WEAPONS[item].slot === "p") for (const d of ents.values()) if (d.bot && d.s.alive) equip(d.s, item); }   // the targets take up the gun you chose
   events.push({ k: "buy", id: e.id, i: item, m: e.money });
   return true;
@@ -911,7 +928,7 @@ function startRound() {
     G.buyUntil = G.until + CM.buyTime;
     if (!RT) for (const b of ents.values()) if (b.bot) botBuy(b);
     roster();
-  } else for (const e of ents.values()) { const keep = e.s.alive && e.s.prim ? [e.s.prim, ...held(e.s, e.s.prim)] : null; spawnAt(e); if (keep) { equip(e.s, ...keep); e.s.last = e.s.sec; } e.protect = 0; }
+  } else for (const e of ents.values()) { const keep = e.s.alive && e.s.prim ? [e.s.prim, ...held(e.s, e.s.prim)] : null, pf = keep && flipped(e.s, e.s.prim); spawnAt(e); if (keep) { equip(e.s, ...keep); setFlip(e.s, keep[0], pf); e.s.last = e.s.sec; } e.protect = 0; }
   events.push({ k: "round", n: G.round });
 }
 function match() {
@@ -982,7 +999,7 @@ function step() {
       const g0 = e.s.onGround; move(W, e.s, cmd); block(e.s, othersOf()); if (!g0 && e.s.onGround) e.landAt = time;
       const ra0 = e.s.reloadAt, co0 = e.s.cock;
       const shot = weapon(e.s, cmd, e.clock, (e.id * 100003 + cmd.seq) >>> 0);
-      if (!ra0 && e.s.reloadAt) events.push({ k: "reload", id: e.id, w: WIDS.indexOf(e.s.w) });   // heard by those near (2026-11-14)
+      if (!ra0 && e.s.reloadAt) events.push(reloadEv(e));   // heard by those near (2026-11-14)
       if (!co0 && e.s.cock) events.push({ k: "pin", id: e.id });
       if (COMP) { e.wantPlant = e.s.w === "c4" && !!cmd.fire; e.wantDefuse = !!cmd.use; }
       if (shot && shot.nade) { e.protect = 0; spawnNade(e, shot.nade, shot.str); }

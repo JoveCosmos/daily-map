@@ -31,7 +31,9 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   the rest of the code reads. **The order of `PROFILES` is the weapon's id on the wire (`WIDS`): append, never reorder.**
   A reload counts the new magazine when it seats (`phases.in`), so switching away after that keeps it (CS's reload
   cancel). The silencer state is `pflip`/`sflip` (the primary or pistol turned away from its default) and `silAt`
-  (when a turn finishes); `silOn(s)` reads it, `out.sil` marks a shot, and the server applies its falloff.
+  (when a turn finishes); `silOn(s)` reads it, `out.sil` marks a shot, and the server applies its falloff. `equip()`
+  clears it for a fresh gun, so a gun that is not fresh gets it back: a survivor's kit carries it into the next round
+  (`kitOf`/`compKit`, `setFlip`) and a dropped gun carries it to whoever picks it up (`dropWeapon(..., fl)`), as in CS.
 - **`server/server.js` is the authority.** It runs the simulation at 64 ticks a second, applies each player's queued
   commands, owns health, kills, pickups, bots and rooms, and sends each player the others every tick and its own state
   every other tick (`snapshot(full)`; the pickups only when they change; compressed). It rewinds other players to what
@@ -67,7 +69,10 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 - **`models.js`** builds the soldiers and guns procedurally; most guns are a close relative's model with the parts that
   tell them apart (`VARIANT`). A few guns use a public-domain model instead (`IMPORTED`, files in `models/`, credits in
   MODELS.md): it is painted in the game's own materials and fitted to the code-built gun's box (muzzle, top, centre),
-  so hands, flash and tracers need no change, and `?codeguns` shows the old one. Weapon finishes repaint a gun's body
+  so hands, flash and tracers need no change, and `?codeguns` shows the old one. A model file with a texture has a
+  light cut for phones and for guns in other hands (`m-` file, `fileFor`): simplify it only after joining the vertices
+  its texture islands split (each island simplified apart moves its border on its own, and the cut comes out torn into
+  shards; MODELS.md). Weapon finishes repaint a gun's body
   materials (`applyFinish`); a gun with its own texture gets a finish copy of its material instead (`hyFinish`,
   `finShader`: the pattern projected from the gun's three sides in metres, the texture's light and dark kept, wood and
   brass left as they are; three.js drops `onBeforeCompile` when a material is copied, so a copy must set it again). The first-person arms (rebuilt 2026-11-24) are one rig for every arms file (upper arm,
@@ -116,6 +121,11 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 - **Smoke lineups** are found by the server once per map, at start (`lineups()`, run by a warm-up room per map): it throws smokes from the attackers' route with the
   real grenade physics (`botAim`) and keeps two per site that land on it. Clients only draw them (`setLineups`).
 - **Sound** is in client/audio.js: recorded clips (`sounds/`, SOUNDS.md, `CLIP_NAMES`) and code-made ones (cracks, impacts).
+  The later parts of an action's sound (a reload's clicks, a silencer's threads, the bolt after your shot) wait on
+  timers kept under who is acting: `later(key, ms, fn)`, `hush(key)`, `hush()` for all (`__g.snd.later(key)` counts
+  them). game.js hushes yours when the gun changes, when a reload or a turn ends before its time or when you die, and
+  another player's when their gun changes, they die or they fire a shotgun; a new round hushes everyone's. A sound
+  tied to an action never goes on a bare setTimeout: it plays on after the action is cut short.
   `GUNCLIP` gives each gun its recording, pitch and (third number) its share of the street's echo; the drawn guns have
   their own recordings, kept whole: weight belongs in the recording, not in made-up layers (the AWP's old sine boom and
   replayed echo sounded like a drum machine).
@@ -278,8 +288,13 @@ multiplayer correct, and the traps that already cost time once. Read it before t
 - Hit registration, the measured way: `PER_TEAM=0 ROTATION=standin DUEL=1 NO_DEATH=1 FAKE_LAG_MS=150 node server.js`,
   then `node nettest.mjs ws://127.0.0.1:<port>/ws 30`, again with `NO_REWIND=1` to compare (2026-11-16: 96% against 11%;
   2026-11-23 with the page's own clock and delay: 94% at 150 and 300 ms). `BACKTRACK=1` tries a modified page reaching
-  0.3 s back on its shots alone: they miss.
-  `ROTATION=standin` matters: a generated map has no clear 12-18 m lane, and `DUEL` now refuses to start without one.
+  0.3 s back on its shots alone: they miss. Since 2026-12-01 nettest holds its fire while the runner is dead or
+  spawn-protected and sorts each shot by its own shot event (hit, blocked by the map, miss); `hitRate` counts the shots
+  that reached the runner (0, 100 and 200 ms: 100%; `NO_REWIND` at 100 ms: 31%; `BACKTRACK`: 10%). Without `NO_DEATH`
+  the runner falls every few hits and the old number read 23-26%: not a regression, the test. `DEBUG_SHOTS=1` logs each
+  shot (rewind, how far the ray passed the rewound chest, what it struck).
+  `ROTATION=standin` matters: a generated map has no clear 12-18 m lane, and `DUEL` now refuses to start without one;
+  the lane is checked from the shooter's eye to the runner's stomach, chest and neck every half metre of its strafe.
   Pace any protocol client by real time, as game.js does: commands faster than 64 a second queue on the server and
   every shot arrives later than the last.
 - Check both a desktop browser and a phone (or a touch emulator in landscape).

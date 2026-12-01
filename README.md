@@ -26,7 +26,8 @@ the menu for modes).
   Every gun is one data record (`weapons.js`): ballistics, spread, recoil, feel, sound and look. Reloads can be
   cancelled as in CS (the magazine counts when it seats), a landing costs accuracy, taps recover faster than sprays,
   right click screws a silencer on the M4A4 (and off the USP-S and M4A1-S): the support hand takes it from the belt and
-  screws it to the muzzle, a click a stroke; quieter, no tracer, steadier, less reach.
+  screws it to the muzzle, a click a stroke; quieter, no tracer, steadier, less reach. A gun keeps its silencer as you
+  left it, into the next round and in the hands of whoever picks it up.
   Each gun has its own muzzle flash, tracers every few rounds, and a Web Audio synthesizer can make every shot.
 - **Grenades:** HE, flashbang, smoke, molotov and decoy, thrown, lobbed or bounced with real physics. Smoke blocks sight
   (for bots and for what the server sends), fire burns for 7 seconds and smoke puts it out.

@@ -139,23 +139,31 @@ class GunSynth {
     if (VERB && !SND && P.tail) { const g = AC.createGain(); g.gain.value = P.tail * .5; out.connect(g).connect(VERB); }
   }
 }
+/* the later parts of an action's sound (2026-12-01): a reload's clicks, a silencer's threads and the bolt after a shot wait
+   on timers kept under who is doing it ("me", or another player's id), so an action cut short (another gun drawn, a
+   shotgun fired between shells, a death, a new round) stops the rest with hush(key), hush() everyone's; until now each
+   played on to its end */
+const LATER = new Map();
+function later(key, ms, fn) { let a = LATER.get(key); if (!a) LATER.set(key, a = new Set()); const id = setTimeout(() => { a.delete(id); fn(); }, ms); a.add(id); }
+function hush(key) { for (const [k, a] of LATER) if (key === undefined || k === key) { for (const id of a) clearTimeout(id); a.clear(); } }
+const laterN = key => { const a = LATER.get(key); return a ? a.size : 0; };   // how many are still to come (window.__g.snd.later)
 /* the silencer going on or off (2026-11-29): the threads' quick metal ticks, rising as it screws on (falling as it comes
    off), and a knock as it seats (a lighter one as it comes free). plan (2026-11-30): the shares of the turn where the
    hand's strokes turn it and where it seats or comes free (client/hands.js silTicks); without one, spread over most of it */
-function silencerSound(on, secs, plan = null) { if (!AC) return; const n0 = 7, span = secs * .8 * 1000;
+function silencerSound(on, secs, plan = null, key = "me") { if (!AC) return; const n0 = 7, span = secs * .8 * 1000;
   const when = plan ? plan.ticks.map(k => k * secs * 1000) : Array.from({ length: n0 }, (_, i) => 120 + i * span / n0), n = when.length;
-  when.forEach((ms, i) => setTimeout(() => { if (!AC) return; const t = AC.currentTime, f = on ? 2600 + i * 1820 / n : 4200 - i * 1820 / n;
+  when.forEach((ms, i) => later(key, ms + Math.random() * 25, () => { if (!AC) return; const t = AC.currentTime, f = on ? 2600 + i * 1820 / n : 4200 - i * 1820 / n;
     const o = AC.createOscillator(), g = AC.createGain(); o.type = "triangle"; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.08, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + .03);
-    o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }, ms + Math.random() * 25));
-  if (plan) setTimeout(() => clack(on ? .45 : .25, on ? 1500 : 2300), plan.click * secs * 1000);   // seated, or free of the threads
-  else if (on) setTimeout(() => clack(.45, 1500), span + 160); }
+    o.connect(g).connect(dest()); o.start(t); o.stop(t + .04); noiseHit(.12, .012, f * 1.4, 5); }));
+  if (plan) later(key, plan.click * secs * 1000, () => clack(on ? .45 : .25, on ? 1500 : 2300));   // seated, or free of the threads
+  else if (on) later(key, span + 160, () => clack(.45, 1500)); }
 function gunSound(w, vol = 1, near = true, sil = false) { const t = TONE[w] || TONE.ak; const W1 = WEAPONS[w] || {};
   if (W1.nade || W1.c4) return;
   if (w === "knife") { swish(vol * (CLIPS.knife_slash1 ? .55 : 1)); playClip("knife_slash" + (Math.random() < .5 ? 1 : 2), vol * .7, .95 + Math.random() * .1); return; }   /* the air, then the real blade (SOUNDS.md) */
   if (sil && W1.silencer) { if (!SET.synth && W1.silencer.clip && gunClip(w, vol, near, W1.silencer.clip, true)) return; GunSynth.shot(W1.silencer.synth, vol, near); return; }
   if (SET.synth && W1.synth && !W1.melee) { GunSynth.shot(W1.synth, vol, near); return; }
   if (W1.layer && W1.synth && near) GunSynth.shot({ ...W1.synth, gain: (W1.synth.gain || 1) * W1.layer, tail: 0 }, vol, near);   /* the synthesized punch under the recording */
-  if (gunClip(w, vol, near)) { if ((w === "awp" || w === "ssg08") && near && !SND) { setTimeout(() => playClip("bolt_back", .55, 1), 420); setTimeout(() => playClip("bolt_fwd", .55, 1), 640); } return; }   // the bolt after your own shot
+  if (gunClip(w, vol, near)) { if ((w === "awp" || w === "ssg08") && near && !SND) { later("me", 420, () => playClip("bolt_back", .55, 1)); later("me", 640, () => playClip("bolt_fwd", .55, 1)); } return; }   // the bolt after your own shot (a quick switch skips it, as in CS)
   if (w === "awp") return sniperSound(vol, near);
   const P = GUNSND[w]; if (!P) return shot(vol * t[0], t[1]);
   if (!AC) return; const at0 = AC.currentTime, n = AC.sampleRate * P.len | 0, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
@@ -173,12 +181,14 @@ const RELOADS = { pistol: [["mag_out", .06, 1.08], ["mag_in", .55, 1.08], ["slid
   heavy: [["click", .05, .7], ["mag_out", .15, .75], ["mag_in", .6, .72], ["charge", .85, .8]] };
 const RELOADKIND = { glock: "pistol", usp: "pistol", p250: "pistol", cz75: "pistol", fiveseven: "pistol", tec9: "pistol", deagle: "pistol", mp9: "smg", mac10: "smg", mp7: "smg", ump: "smg", p90: "smg",
   awp: "sniper", ssg08: "sniper", negev: "heavy" };
-function reloadSound(vol, w) { const W0 = WEAPONS[w] || {}, r = W0.reload || 2, to = dest();
-  if (!CLIPS.mag_in) { clack(vol, 2200); setTimeout(() => clack(vol * 1.1, 1800), r * 550); return; }
-  if (W0.shell) { const n = Math.min(4, W0.mag || 4); for (let i = 0; i < n; i++) setTimeout(() => playClip("mag_in", vol * .8, 1.4 + Math.random() * .1, to), 150 + i * W0.shell * 1000);
-    setTimeout(() => playClip("slide", vol, .72, to), 150 + n * W0.shell * 1000); return; }
+/* key: whose reload (hush stops the rest); shells: how many a shotgun loads this time (it played four and the pump
+   whatever went in) */
+function reloadSound(vol, w, key = "me", shells = null) { const W0 = WEAPONS[w] || {}, r = W0.reload || 2, to = dest();
+  if (!CLIPS.mag_in) { clack(vol, 2200); later(key, r * 550, () => clack(vol * 1.1, 1800)); return; }
+  if (W0.shell) { const n = Math.max(1, Math.min(shells ?? 4, W0.mag || 4)); for (let i = 0; i < n; i++) later(key, 150 + i * W0.shell * 1000, () => playClip("mag_in", vol * .8, 1.4 + Math.random() * .1, to));
+    later(key, 150 + n * W0.shell * 1000, () => playClip("slide", vol, .72, to)); return; }
   const L = RELOADS[W0.reloadKind in RELOADS ? W0.reloadKind : RELOADKIND[w] || "rifle"], ph = W0.phases;   // the clicks on the profile's phases (the sim counts the magazine at "in")
-  L.forEach(([c, at0, pitch], i) => { const at1 = !ph ? at0 : c === "mag_out" ? ph.out : c === "mag_in" ? ph.in : i === L.length - 1 ? ph.bolt : at0; setTimeout(() => playClip(c, vol, pitch * (.98 + Math.random() * .04), to), at1 * r * 1000); }); }
+  L.forEach(([c, at0, pitch], i) => { const at1 = !ph ? at0 : c === "mag_out" ? ph.out : c === "mag_in" ? ph.in : i === L.length - 1 ? ph.bolt : at0; later(key, at1 * r * 1000, () => playClip(c, vol, pitch * (.98 + Math.random() * .04), to)); }); }
 function pinSound(vol) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g2 = AC.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(3800, t); o.frequency.exponentialRampToValueAtTime(2100, t + .05); g2.gain.setValueAtTime(.18 * vol, t); g2.gain.exponentialRampToValueAtTime(.001, t + .08); o.connect(g2).connect(dest()); o.start(t); o.stop(t + .09); }
 /* the sniper: a supersonic crack, a deep chest boom, an echo rolling off the walls, and (for the shooter) the bolt cycling */
 const noiseBuf = (secs, shape) => { const n = AC.sampleRate * secs | 0, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * shape(i / n); return b; };
@@ -233,4 +243,4 @@ function tickDmg() { const now = nowS(), w = innerWidth, h = innerHeight, V = ne
 let dryAt = 0; function dryFire() { const W0 = WEAPONS[me.w] || {}; if (!AC || !me.alive || me.mag > 0 || me.reloadAt || W0.melee || W0.nade || W0.c4 || nowS() - dryAt < .25) return; dryAt = nowS(); playClip("click", .55, 1.5); }
 function tink(freq = 1800) { if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq; g.gain.setValueAtTime(.15, t); g.gain.exponentialRampToValueAtTime(.001, t + .12); o.connect(g).connect(dest()); o.start(t); o.stop(t + .13); }
 
-export { GunSynth, silencerSound, AC, OUT, MG, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };
+export { GunSynth, silencerSound, hush, laterN, AC, OUT, MG, audio, SND, VERB, dest, ENV, AT, at, probeEnv, echoTail, CLIPS, CLIP_BASE, CLIP_NAMES, clipsAsked, loadClips, GUNCLIP, playClip, gunClip, RUMBLE, sniperWeight, muffle, deathSound, shot, TONE, GUNSND, gunSound, clack, RELOADS, RELOADKIND, reloadSound, pinSound, noiseBuf, sniperSound, swish, SUBSONIC, noiseBuf2, crack, whiz, impactSound, bodyHit, headDink, DMGN, dmgNum, tickDmg, dryAt, dryFire, tink };
