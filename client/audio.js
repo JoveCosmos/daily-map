@@ -1,6 +1,6 @@
 /* sound: the audio graph, placed 3D sound, echo, recorded clips, every gun, reload, hit and bullet sound, damage numbers (split out of game.js 2026-11-22) */
 import * as THREE from "three";
-import { camera, TOUCH, nowS, $ } from "./core.js";
+import { camera, TOUCH, nowS, $, inTurn } from "./core.js";
 import { clamp, WEAPONS } from "../sim.js";
 import { SET, W, noiseHit, others, me } from "../game.js";
 /* ── sound ───────────────────────────────────────────────────────────────────── */
@@ -8,7 +8,15 @@ import { SET, W, noiseHit, others, me } from "../game.js";
    HE 10 m away 1.9 dB over, and the output clipped (a crackle on the loudest moments). Now the burst stays under it and an HE
    goes over by half a dB for a few samples at most (the compressor is not a brick wall); under -1 dB it does nothing */
 let AC = null, OUT = null, MG = null, LIM = null; function audio() { if (!AC) try { AC = new AudioContext(); OUT = AC.createBiquadFilter(); OUT.type = "lowpass"; OUT.frequency.value = 20000; MG = AC.createGain(); MG.gain.value = SET.vol / 100;
-  LIM = AC.createDynamicsCompressor(); LIM.threshold.value = -1; LIM.knee.value = 0; LIM.ratio.value = 20; LIM.attack.value = 0; LIM.release.value = .1; OUT.connect(MG).connect(LIM).connect(AC.destination); VERB = AC.createGain(); for (const k of ["open", "room"]) { const c = AC.createConvolver(); c.buffer = echoTail(k); ENV[k] = AC.createGain(); ENV[k].gain.value = k === "open" ? .55 : 0; VERB.connect(ENV[k]).connect(c).connect(OUT); } loadClips(); } catch (e) {} if (AC && AC.state === "suspended") AC.resume(); }
+  LIM = AC.createDynamicsCompressor(); LIM.threshold.value = -1; LIM.knee.value = 0; LIM.ratio.value = 20; LIM.attack.value = 0; LIM.release.value = .1; OUT.connect(MG).connect(LIM).connect(AC.destination); VERB = AC.createGain(); for (const k of ["open", "room"]) { const c = AC.createConvolver(); c.buffer = echoTail(k); ENV[k] = AC.createGain(); ENV[k].gain.value = k === "open" ? .55 : 0; VERB.connect(ENV[k]).connect(c).connect(OUT); } loadClips(); } catch (e) {} wake(); }
+/* iPhones (2026-12-02): a page's sound follows the ring/silent switch unless the page says it plays like a media app
+   (navigator.audioSession, where offered), and a phone call or Siri leaves it "interrupted" (Safari's own state, beside
+   "suspended") until the page resumes it from a touch. A shooter's steps and shots are part of the game, so the page says
+   playback (as a media app does, other apps' music pauses while it plays), and the next touch, click or key resumes any
+   stopped sound */
+const wake = () => { if (AC && AC.state !== "running" && AC.state !== "closed") AC.resume().catch(() => {}); };
+try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+for (const e of ["touchend", "click", "keydown"]) addEventListener(e, wake, { capture: true, passive: true });
 /* where a sound comes from: other players' shots and steps are panned left/right by their bearing and dulled when
    behind you, so you can hear where a fight or a footstep is. at(pos, fn) routes every sound fn makes through a
    panner + low-pass placed for pos; your own sounds stay centred */
@@ -53,9 +61,11 @@ function echoTail(kind) { const room = kind === "room", len = room ? 1.3 : .9, n
 const CLIPS = {}, CLIP_BASE = ["ak", "m4", "glock", "usp", "deagle", "rifle_ak", "rifle_m4", "pistol_9", "pistol_380", "smg_9", "smg_ppsh", "shotgun_nova", "shotgun_cd", "awp", "sniper_300"];
 const CLIP_NAMES = [...CLIP_BASE.flatMap(b => [b + "_near1", b + "_near2", b + "_far1", b + "_far2"]), "mag_out", "mag_in", "slide", "charge", "bolt_back", "bolt_fwd", "click",
   "step1", "step2", "step3", "step4", "step5", "step6", "boom1", "boom2", "boom3", "pop", "knife_slash1", "knife_slash2", "knife_draw"];
+/* the clips download after the map, at rank 1 of client/core.js inTurn (after the arms and the spawn guns, before the
+   fighters), six at a time; each is decoded once it is in */
 let clipsAsked = false;
 function loadClips() { if (clipsAsked || !AC) return; clipsAsked = true;
-  for (const n of CLIP_NAMES) fetch("sounds/" + n + ".mp3").then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(b => AC.decodeAudioData(b)).then(buf => { CLIPS[n] = buf; }).catch(() => {}); }
+  for (const n of CLIP_NAMES) inTurn(1, () => fetch("sounds/" + n + ".mp3").then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(b => AC.decodeAudioData(b)).then(buf => { CLIPS[n] = buf; }).catch(() => {}); }
 /* which recording each gun uses and at what pitch. The guns we draw have their own (2026-11-23, sounds/SOUNDS.md): the
    real AK pitched down with its chest thump and bark, the real AR-15 lean and cracking for the M4, a 9 mm for the Glock,
    the same shot muffled to a suppressed thud for the USP-S, a .45 pitched down and heavy for the Deagle; the AWP

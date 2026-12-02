@@ -45,7 +45,7 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   snapshot disagrees (replaying the commands the server has not acknowledged yet), and draws everyone else
   interpolated two updates plus the measured jitter in the past (`interp`, 35-250 ms). It also does rendering, the HUD, the menu, settings and touch controls.
 - **`client/` holds the rest of the client, one module per part:** `core.js` (renderer, scene, camera, URL switches,
-  `$`, `nowS`: no game state, safe to import anywhere), `audio.js`, `fx.js`, `talk.js`, `comp.js` (buy menu, lineups,
+  `$`, `nowS`, the download queue `inTurn`: no game state, safe to import anywhere), `audio.js`, `fx.js`, `talk.js`, `comp.js` (buy menu, lineups,
   sites, bomb), `radar.js`, `nades.js`, `viewmodel.js` (guns in hand, arms), `killcam.js`, `range.js` (the shooting range's numbers,
   panel, spray-wall pattern, grenade arc and models table) and `maplight.js` (how a generated map is lit). They import game state from
   `game.js` and `game.js` imports them back. Two rules make that work: **only the module that declares a variable
@@ -220,6 +220,18 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   client/core.js). `quality()` in game.js steps the pixel ratio (and a computer's shadows) down and back up by the frame
   rate: two slow windows to go down, a loading hitch left out of its window, a step that did not help taken back, never
   below 1 on a phone. It once only went down, and a loading hitch left phones at 0.75 for good: keep it two-way. Test touch in landscape: a look-drag that starts on a button presses it.
+- **Downloads go in turn, the map first.** A phone page once asked for all 50 models as it opened and all 80 sounds at
+  Play; on a slow line (an iPhone at about 100 KB/s) the map waited behind them, was never even asked for, and the game
+  never started. Models and sounds go through `inTurn(rank, job)` in client/core.js (a loader made by `gltf(rank)` queues
+  by itself; `gltf()` without a rank, the map's, never waits): nothing starts until the map is in (`mapFirst`, or 10 s with
+  no map asked for), then six at a time, the lowest rank first: 0 the arms and the six spawn guns, 1 the sounds, 2 the
+  fighters, 3 the rest. A new model or sound needs a rank. A match can therefore start before the models are in, so
+  whatever is built once from a model is built again when it arrives: the view (`rebuildViews`, once the spawn guns are
+  in and again at the end), other players (`reskin`), the pickups (`renewPickup`) and a soldier's gun (`setWeapon` keyed
+  by `gunKey`, which changes when that gun's model arrives).
+- **iPhone sound.** Safari mutes a page's sound with the silent switch unless the page asks for playback
+  (`navigator.audioSession.type`, client/audio.js), and a call or Siri leaves the sound `interrupted`, Safari's own state
+  beside `suspended`: the next touch, click or key resumes either (`wake`).
 - **The HUD ignores the pointer.** `#hud` has `pointer-events: none` so overlays never block play; a panel with
   buttons (buy, radio, vote) needs `pointer-events: auto`, and on phones a z-index above `#touch`, which comes later in
   the page and covers everything.
@@ -285,6 +297,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   the mix: your steps 12 dB under your AK spray, the running crowd 8 dB under it, a bot's steps 6 dB under its shots,
   faint at 25 m, a reload 3 dB under the gun's shot, nothing clipping but an HE's half dB. `tools/mixtests.js` repeats
   game.js's volumes: change the two together.
+- Loading on a slow phone line, with a test server running: `node --experimental-websocket tools/slowload.mjs <port>
+  <label> [KB/s] [latency ms] [seconds]` opens a phone page in a headless browser on a throttled line with an empty cache
+  and prints when each map file was asked for and came in, when the page got into the match, and how the models and
+  sounds followed (`ORDER=<n>` lists the first n requests, `DESK=1` a computer page). At 120 KB/s the game starts at
+  about 55 s; before the downloads went in turn it had not started at 170 s. The phone graphics budget,
+  `tools/perfgate.mjs <game dir>`, measures once the queue is empty (`netLeft()` in client/core.js).
 
 - Run the server (`cd server && npm install && node server.js`), open `http://127.0.0.1:8945/`.
 - `?autoplay&debug` starts a game straight away and exposes debug state, for scripted tests. It never captures the

@@ -32,10 +32,12 @@ function rebuildViews() { for (const w of WIDS) { const was = VIEW[w].visible; g
    every frame, so they follow recoil, bob, sway, the draw and the inspect. Where each hand goes is measured off each gun's
    own mesh and its fingers closed on it, once per gun (worked out for every gun in idle time after loading, so a switch
    never waits for it); the reload moves the support hand by the gun's own parts */
-if (!params.has("codeguns")) loadGunModels(gltf()).then(got => { if (got.length) { rebuildViews(); warmGrips(); } });
-loadFighters(gltf()).then(n => { if (!n) return; for (const o of others.values()) reskin(o.model, o.team, o.named); for (const m of KC.temps.values()) { scene.remove(m.g); dispose(m.g); } KC.temps.clear(); });
+/* they load after the map (client/core.js inTurn): the arms and the six guns you spawn with first, and the view is rebuilt as
+   soon as those six are in, then again with the rest (on a slow line the rest take minutes); the fighters after the sounds */
+if (!params.has("codeguns")) loadGunModels(gltf(3), () => { rebuildViews(); warmGrips(); }).then(got => { if (got.length) { rebuildViews(); warmGrips(); } });
+loadFighters(gltf(2)).then(n => { if (!n) return; for (const o of others.values()) reskin(o.model, o.team, o.named); for (const m of KC.temps.values()) { scene.remove(m.g); dispose(m.g); } KC.temps.clear(); });
 let ARMS_T = [null, null];   // each team's arms (models.js makeArms); ARMS is whichever is in use
-loadArms(gltf()).then(ok => { if (!ok) return;
+loadArms(gltf(0)).then(ok => { if (!ok) return;
   const mk = t => { const a = makeArms(sleeve, t); if (!a) return null; mountArms(a, camera); a.root.visible = false; return a; };
   ARMS_T = [mk(0), mk(1)]; ARMS = ARMS_T[0] || ARMS_T[1]; if (ARMS) { rebuildViews(); warmGrips(); } });
 function warmGrips() {   // every gun's grip for the arms in use, one gun per idle slot

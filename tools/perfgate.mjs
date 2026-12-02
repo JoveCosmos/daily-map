@@ -15,7 +15,7 @@ const prof = fs.mkdtempSync(path.join(os.tmpdir(), "perfgate-"));
 const srv = spawn("node", ["server.js"], { cwd: path.join(dir, "server"), env: { ...process.env, PORT: String(SPORT), PER_TEAM: "5", STATE_DIRECTORY: prof }, stdio: "ignore", detached: true });
 const chrome = spawn("google-chrome", ["--headless=new", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "--remote-debugging-port=" + CPORT, "--user-data-dir=" + prof, "about:blank"], { stdio: "ignore", detached: true });
 const done = code => { for (const p of [chrome, srv]) try { process.kill(-p.pid, "SIGKILL"); } catch (e) {} try { fs.rmSync(prof, { recursive: true, force: true }); } catch (e) {} process.exit(code); };
-setTimeout(() => { console.log("perfgate: timed out"); done(2); }, 180000);
+setTimeout(() => { console.log("perfgate: timed out"); done(2); }, 270000);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let t; for (let k = 0; k < 80 && !t; k++) { await sleep(150); try { t = (await (await fetch(`http://127.0.0.1:${CPORT}/json/list`)).json()).find(x => x.type === "page"); } catch (e) {} }
 if (!t) { console.log("perfgate: chrome did not start"); done(2); }
@@ -41,6 +41,12 @@ const ev = async e => { const d = await send("Runtime.evaluate", { expression: e
 let inGame = false; for (let k = 0; k < 120 && !inGame; k++) { await sleep(500); inGame = await ev("(async () => { try { const g = await import('/game.js'); return !!(g.connected && g.W && window.__g); } catch (e) { return false; } })()") === true; }
 if (!inGame) { console.log("perfgate: the page never got into the match", errs[0] || ""); done(2); }
 await sleep(30000);   /* the fighters, guns and props load beside the map */
+/* 2026-12-02: the models and sounds download in turn once the map is in (client/core.js inTurn), and in this software-drawn
+   page the queue moves slowly: measure once it is empty (netLeft 0; at most 90 s more), not while the code-built fighters
+   still stand in. A build without netLeft counts as empty */
+let left = 1, waited = 0; for (; waited < 180 && left; waited++) { left = await ev("(async () => { try { const c = await import('/client/core.js'); return c.netLeft ? c.netLeft() : 0; } catch (e) { return 0; } })()") ?? 1; if (left) await sleep(500); }
+if (left) { console.log(`perfgate: ${left} files still loading 2 minutes into the match`); done(2); }
+if (waited > 1) console.log(`perfgate: waited ${((waited - 1) / 2).toFixed(1)} s more for the downloads`);
 await ev("(()=>{const B=__B;B.s={d:B.draws,t:B.tris,f:B.frames};B.mx=0})()");
 await ev("(async () => { const g = await import('/game.js'); let n = 0; const iv = setInterval(() => { g.me.yaw += Math.PI / 20; if (++n >= 40) clearInterval(iv); }, 500); })()");   /* a full turn in the 20 s */
 await sleep(20000);

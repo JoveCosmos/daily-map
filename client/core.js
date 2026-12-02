@@ -9,7 +9,25 @@ import { setLite } from "../models.js";
    detail instead of smearing; it costs no memory. Up to 8 (the GPU's limit if lower) */
 let ANISO = 1;
 const sharpen = s => { s.traverse(o => { const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; for (const m of ms) for (const k in m) { const t = m[k]; if (t && t.isTexture && t.anisotropy < ANISO) t.anisotropy = ANISO; } }); return s; };
-export const gltf = () => { const L = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), la = L.loadAsync.bind(L); L.loadAsync = (u, p) => la(u, p).then(g => { sharpen(g.scene); return g; }); return L; };   // map files are meshopt-compressed, about 17x smaller
+/* downloads in order (2026-12-02): the map first, then the rest a few at a time, the most needed first. A phone page asked
+   for every model at once (50 files, 19 MB) and, at Play, for all 80 sounds; on a slow line (an iPhone on Brave at about
+   100 KB/s) the map queued behind them and was never even asked for, so the game never started. Now a model or a sound
+   waits (inTurn(rank, job)) until the map is in, or 10 s pass with no map asked for, then six go at a time, the lowest rank
+   first and in the order asked within a rank: 0 the arms and the guns you spawn with, 1 the sounds, 2 the fighters, 3 the
+   rest. The map's own files never wait */
+const NET = { open: false, busy: 0, q: [] };
+function netPump() {
+  while (NET.open && NET.busy < 6 && NET.q.length) { let k = 0; for (let i = 1; i < NET.q.length; i++) if (NET.q[i].rank < NET.q[k].rank) k = i;
+    const j = NET.q.splice(k, 1)[0]; NET.busy++; j.go().then(() => { NET.busy--; netPump(); }); }
+}
+const netOpen = () => { if (!NET.open) { NET.open = true; netPump(); } };
+const netWait = setTimeout(netOpen, 10000);
+export const inTurn = (rank, job) => new Promise((ok, no) => { NET.q.push({ rank, go: () => Promise.resolve().then(job).then(ok, no) }); netPump(); });
+export function mapFirst(p) { clearTimeout(netWait); Promise.resolve(p).then(netOpen, netOpen); }   // called with the map's download: the rest waits for it
+export const netLeft = () => NET.q.length + NET.busy;   // files queued or loading (tools/perfgate.mjs measures once it is 0)
+/* a loader made with a rank queues its files (inTurn), a call may give a file its own rank; without one (the map) it loads at once */
+export const gltf = (rank = null) => { const L = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), la = L.loadAsync.bind(L);
+  L.loadAsync = (u, p, r = rank) => (rank == null ? la(u, p) : inTurn(r, () => la(u, p))).then(g => { sharpen(g.scene); return g; }); return L; };   // map files are meshopt-compressed, about 17x smaller
 export const $ = id => document.getElementById(id), params = new URLSearchParams(location.search);
 export const AUTO = params.has("autoplay"), TEAM = ["ATLAS", "EMBER"], TEAMCOL = [0x4f86d9, 0xd09440];
 

@@ -4,9 +4,9 @@
    view time they were aimed in, so the server can rewind the others to what this screen showed (lag compensation). */
 import * as THREE from "three";
 import { World, C, block, GAIT, DT, U, DEG, clamp, newPlayer, move, weapon, eye, inaccuracy, standinParts, rangeParts, gltfGeometries, WEAPONS, WIDS, wpn, NADES, NADE, viewDir, silOn } from "./sim.js";
-import { mergeByMaterial, gunModel, soldier, MUZZLE, sleeveMaterial, applyFinish, FINISHES, loadGunModels, loadArms, makeArms, loadFighters, BUST, loadProps, propModel, wearKit } from "./models.js";
+import { mergeByMaterial, gunModel, soldier, MUZZLE, sleeveMaterial, applyFinish, FINISHES, loadGunModels, loadArms, makeArms, loadFighters, BUST, loadProps, propModel, wearKit, gunKey } from "./models.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { gltf, $, params, AUTO, TEAM, TEAMCOL, renderer, PHONE, PR_TOP, sharpen, scene, camera, sun, TOUCH, nowS, pointerLock } from "./client/core.js";
+import { gltf, $, params, AUTO, TEAM, TEAMCOL, renderer, PHONE, PR_TOP, sharpen, scene, camera, sun, TOUCH, nowS, pointerLock, mapFirst } from "./client/core.js";
 import { silencerSound, hush, laterN, dryFire, MG, audio, AC, OUT, at, tink, dest, CLIPS, playClip, deathSound, muffle, gunSound, SUBSONIC, whiz, crack, impactSound, swish, reloadSound, pinSound, bodyHit, headDink, dmgNum, clack, probeEnv, tickDmg, ENV } from "./client/audio.js";
 import { flashTex, dotTex, tracer, flashAt, puff, parts, decal, sparks, impact, ejectOther, ejectShell, muzzleLight, tickParts, tickShells, flyStreaks, tracers, streaks, sparkN, shells, decals } from "./client/fx.js";
 import { buyMenu, BUY, buyKey, onTap, beep, SITES_C, bombObj, setLineups, setSites, TMO, syncComp, itemName, drawBuy, tickComp, tickLineups, LU } from "./client/comp.js";
@@ -59,8 +59,9 @@ let mapPct = 0; const prog = part => e => { if (e.total) { mapPct = Math.round((
 function mapTex(root, t) { root.traverse(o => { const m = o.isMesh && o.material; if (!m || !m.map || m.map === t) return; const old = m.map;
   t.flipY = old.flipY; t.colorSpace = old.colorSpace; t.wrapS = old.wrapS; t.wrapT = old.wrapT; t.channel = old.channel; t.anisotropy = Math.max(old.anisotropy, t.anisotropy); t.needsUpdate = true;
   m.map = t; m.needsUpdate = true; old.dispose(); }); }
-/* today's map starts downloading the moment the menu opens, so Play is usually instant */
-let preload = null; const getMap = id => { if (!preload) preload = { id, p: loadMap(id) }; return preload.id === id ? preload.p : null; };
+/* today's map starts downloading the moment the menu opens, so Play is usually instant; the models and sounds wait until it
+   is in (client/core.js inTurn, 2026-12-02) */
+let preload = null; const getMap = id => { if (!preload) { preload = { id, p: loadMap(id) }; mapFirst(preload.p); } return preload.id === id ? preload.p : null; };
 async function loadMap(id) {
   const m = await fetch("maps/" + id + ".json", { cache: "no-store" }).then(r => r.json());
   let geoms, vis = null;
@@ -134,13 +135,18 @@ function pickupMesh(kind, w) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(.35, .42, 32), new THREE.MeshBasicMaterial({ color: w === "awp" ? 0xffb02e : 0x3fd0b0, transparent: true, opacity: .6, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = .03; g.add(ring); }
   g.userData.spin = kind === 0 ? g.children[0] : null; scene.add(g); return g;
 }
-// the pickup models load beside the map; any ammo box, armour or first aid already lying there is rebuilt when they arrive
-if (!params.has("codeguns")) loadProps(gltf()).then(n => { if (n) for (const p of pickups.values()) if (p.kind >= 1 && p.kind <= 3) {
-  const at = p.mesh.position.clone(); scene.remove(p.mesh); p.mesh.traverse(o => { if (o.userData.mat) o.material = o.userData.mat; }); dispose(p.mesh);
-  p.mesh = pickupMesh(p.kind, p.w); p.mesh.position.copy(at); p.pos = p.mesh.position; p.away = undefined; } });
+/* a pickup built again in place: the pickup models load after the map (rank 3, client/core.js inTurn), so any ammo box, armour
+   or first aid already lying there is rebuilt when they arrive, and a gun on the floor when its generated model does (gunKey) */
+function renewPickup(p) { const at = p.mesh.position.clone(); scene.remove(p.mesh); p.mesh.traverse(o => { if (o.userData.mat) o.material = o.userData.mat; }); dispose(p.mesh);
+  p.mesh = pickupMesh(p.kind, p.w); p.mesh.position.copy(at); p.pos = p.mesh.position; p.away = undefined; }
+if (!params.has("codeguns")) loadProps(gltf(3)).then(n => { if (n) for (const p of pickups.values()) if (p.kind >= 1 && p.kind <= 3) renewPickup(p); });
+const gunPick = kind => !(kind >= 1 && kind <= 3);   // pickupMesh draws every other kind as a gun
 function syncPickups(list) {
   const seen = new Set();
-  for (const [id, kind, wi, x, y, z, wait] of list) { seen.add(id); let p = pickups.get(id); if (!p) { p = { id, kind, w: WIDS[wi], mesh: pickupMesh(kind, WIDS[wi]) }; pickups.set(id, p); } p.mesh.position.set(x, y, z); p.pos = p.mesh.position;
+  for (const [id, kind, wi, x, y, z, wait] of list) { seen.add(id); let p = pickups.get(id);
+    if (!p) { p = { id, kind, w: WIDS[wi], mesh: pickupMesh(kind, WIDS[wi]) }; p.gk = gunPick(kind) ? gunKey(p.w, 0) : ""; pickups.set(id, p); }
+    else if (p.gk && p.gk !== gunKey(p.w, 0)) { renewPickup(p); p.gk = gunKey(p.w, 0); }
+    p.mesh.position.set(x, y, z); p.pos = p.mesh.position;
     // a taken pickup stays as a faint outline until it comes back
     const away = (wait || 0) > 0; if (p.away !== away) { p.away = away; p.mesh.traverse(o => { if (o.isMesh) { if (!o.userData.mat) o.userData.mat = o.material; o.material = away ? GHOST : o.userData.mat; } }); } }
   for (const [id, p] of pickups) if (!seen.has(id)) { scene.remove(p.mesh); p.mesh.traverse(o => { if (o.userData.mat) o.material = o.userData.mat; }); dispose(p.mesh); pickups.delete(id); }

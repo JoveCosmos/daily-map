@@ -264,10 +264,19 @@ export function wearKit(sd, on) {
   const m = propModel("kit"); if (!m) return;
   m.traverse(o => { if (o.isMesh) o.castShadow = true; }); sd.kitA.add(m); sd.kitG = m;
 }
-export async function loadGunModels(loader) {
-  await Promise.all(Object.entries(IMPORTED).flatMap(([w, d]) => [
-    (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST)).scene); if (LITE) { LOADED[w] = LOADED3[w]; LOADED3[w] = smallMaps(LOADED[w].clone()); } } catch (e) {} })(),
-    LITE ? null : (async () => { try { LOADED[w] = fitImported(w, d, (await loader.loadAsync("models/" + d.file + BUST)).scene); } catch (e) {} })()]));
+/* the guns a player spawns with come first (2026-12-02): the cut drawn in your own hands at rank 0 of client/core.js inTurn
+   (a computer's light cut, for other players' hands, at 2), the rest at the loader's rank; onFirst() runs once those six
+   are in, so your hands hold the real gun long before the last of the 34 arrives on a slow line */
+const FIRST = new Set(["ak", "m4", "glock", "usp", "knife", "knifeE"]);
+export async function loadGunModels(loader, onFirst) {
+  const first = [], all = Object.entries(IMPORTED).flatMap(([w, d]) => {
+    const f = FIRST.has(w);
+    const lite = (async () => { try { LOADED3[w] = fitImported(w, d, (await loader.loadAsync("models/m-" + d.file + BUST, undefined, f ? (LITE ? 0 : 2) : undefined)).scene); if (LITE) { LOADED[w] = LOADED3[w]; LOADED3[w] = smallMaps(LOADED[w].clone()); } } catch (e) {} })();
+    const full = LITE ? null : (async () => { try { LOADED[w] = fitImported(w, d, (await loader.loadAsync("models/" + d.file + BUST, undefined, f ? 0 : undefined)).scene); } catch (e) {} })();
+    if (f) first.push(LITE ? lite : full);
+    return [lite, full]; });
+  if (onFirst) Promise.all(first).then(() => { if (Object.keys(LOADED).length) onFirst(); });
+  await Promise.all(all);
   return Object.keys(LOADED);
 }
 function fitImported(w, d, scene) {
@@ -338,6 +347,13 @@ export function gunModel(w, team = null, third = false) {
   const g = codeGun(w, third);
   if (w === "m4") maverickSil(g, "c:" + w);   /* the public build's Maverick takes its silencer too (2026-11-30: it had none to show) */
   return g;
+}
+/* which gun gunModel(w, team, true) draws right now: its own generated light cut, a copy of its base's (VARIANT) or the code-built
+   one. Other players' guns and the guns on the floor are built once and built again when this changes (2026-12-02: the models
+   load after the map now, so a match can start before they are in) */
+export function gunKey(w, team = null) {
+  const L = LOADED3; if (w === "knife" && team && L.knifeE) w = "knifeE"; if (w === "molotov" && team === 0 && L.incendiary) w = "incendiary";
+  return w + (L[w] ? ":own" : VARIANT[w] && L[VARIANT[w]] ? ":copy" : ":code");
 }
 /* the silencers, each its own part named "silencer" (shown or hidden as it is on or off; the hands screw it on and off:
    client/hands.js SILTURN). The Maverick's (2026-11-29), screwed on with right click: at its own muzzle, off by default;
@@ -698,7 +714,7 @@ function fighter(team, F) {
 
   return {
     root, head: bones.head, rim, hipX: F.hipX, kitA, gun: () => mount.children[0] || null,   // the gun in their hands (its case leaves from its port: client/fx.js)
-    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); mount.userData.w = w; },
+    setWeapon(w, fin = "factory") { const k = w + fin + gunKey(w, team); if (held === k) return; held = k; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); mount.userData.w = w; },
     /* o.move: the walk's direction from the facing (radians, 0 ahead), o.dead: 0..1 into the fall, o.air: 0..1 off the
        ground, o.land: 1..0 just after landing, o.act: { k: reload | cock | throw | plant | defuse, p: 0..1 through it } */
     pose(speed, phase, duck, pitch, o = {}) {
@@ -839,7 +855,7 @@ function codeSoldier(team) {
   const kitA = kitAnchor(root, legR.h, .215, .79, .03);   // outside the thigh pouch
   return {
     root, head, rim, kitA, gun: () => mount.children[0] || null,
-    setWeapon(w, fin = "factory") { if (held === w + fin) return; held = w + fin; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); },
+    setWeapon(w, fin = "factory") { const k = w + fin + gunKey(w, team); if (held === k) return; held = k; for (const c of [...mount.children]) { mount.remove(c); disposeTree(c); } const m = mergeByMaterial(applyFinish(gunModel(w, team, true), fin)); m.scale.setScalar(1.05); mount.add(m); },
     /* speed in m/s, phase grows with distance walked, duck 0..1, pitch in radians */
     pose(speed, phase, duck, pitch) {
       const k = Math.min(1, speed / 4.5), sw = Math.sin(phase) * .6 * k;
