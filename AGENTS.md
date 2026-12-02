@@ -229,6 +229,12 @@ multiplayer correct, and the traps that already cost time once. Read it before t
   whatever is built once from a model is built again when it arrives: the view (`rebuildViews`, once the spawn guns are
   in and again at the end), other players (`reskin`), the pickups (`renewPickup`) and a soldier's gun (`setWeapon` keyed
   by `gunKey`, which changes when that gun's model arrives).
+- **Every file is checked on every load.** The server sends every file no-cache with a tag made from its content
+  (`hashOf` in server.js), so a browser always asks, gets a 304 while the file is unchanged and the new file the moment
+  it changes. Do not tag by size and time: a deploy that copies every file anew changes every tag, and every player
+  downloads every model again. `/rooms` carries the page code's tag (`build`), and a page sitting in the menu reloads when
+  it changes (`BUILD0` in game.js), so a new version reaches open pages; in a match the server's restart brings the page
+  back fresh.
 - **iPhone sound.** Safari mutes a page's sound with the silent switch unless the page asks for playback
   (`navigator.audioSession.type`, client/audio.js), and a call or Siri leaves the sound `interrupted`, Safari's own state
   beside `suspended`: the next touch, click or key resumes either (`wake`).

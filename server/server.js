@@ -3,6 +3,7 @@
    snapshots at 32 a second. It also serves the game's files, so one port carries both. */
 import http from "node:http";
 import zlib from "node:zlib";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1244,6 +1245,20 @@ setInterval(switchDaily, 5000);
 
 /* ── files and the socket on one port ────────────────────────────────────────── */
 const GZ = new Map();
+/* every file is checked on every load (2026-12-02, operator: a fresh game every time, for everyone): it goes out no-cache with
+   a tag made from what is in it, so an unchanged file costs a 304 and a changed one comes new at once. The sounds and vendor/
+   were kept a day unchecked (a new recording reached players up to a day late), and the tags were size and time: the deploy
+   writes every file anew, so each deploy made every player download every model again. Worked out at start for the big
+   folders, and again for a file that changed since */
+const HASH = new Map();
+function hashOf(f, st) { const k = st.mtimeMs + ":" + st.size; let h = HASH.get(f);
+  if (!h || h.k !== k) { h = { k, t: crypto.createHash("sha1").update(fs.readFileSync(f)).digest("base64url").slice(0, 20) }; HASH.set(f, h); } return h.t; }
+for (const d of ["models", "maps", "sounds"]) { let names = []; try { names = fs.readdirSync(path.join(ROOT, d)); } catch (e) {}
+  for (const n of names) { const f = path.join(ROOT, d, n); try { const st = fs.statSync(f); if (st.isFile()) hashOf(f, st); } catch (e) {} } }
+/* the page's code as one tag: /rooms carries it, and a page sitting in the menu reloads when it changes (a new version is live) */
+const BUILD = crypto.createHash("sha1").update(["index.html", "game.js", "sim.js", "weapons.js", "models.js", ...fs.readdirSync(path.join(ROOT, "client")).filter(n => n.endsWith(".js")).sort().map(n => "client/" + n)]
+  .map(n => { try { const f = path.join(ROOT, n); return n + ":" + hashOf(f, fs.statSync(f)); } catch (e) { return n; } }).join("\n")).digest("base64url").slice(0, 12);
+const tagHit = (req, tag) => (req.headers["if-none-match"] || "").split(",").some(s => s.trim().replace(/^W\//, "") === tag);
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".glb": "model/gltf-binary", ".splat": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg", ".css": "text/css", ".mp3": "audio/mpeg" };
 const server = http.createServer((req, res) => {
   let p; try { p = decodeURIComponent((req.url || "/").split("?")[0]); } catch { res.writeHead(400); res.end("bad request"); return; } if (p === "/") p = "/index.html";
@@ -1257,24 +1272,22 @@ const server = http.createServer((req, res) => {
   if (p === "/stats") { const nm = new URL(req.url, "http://x").searchParams.get("name") || "", st = STATS[nm.toLowerCase()];
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify({ me: st ? statView(st) : null, top: Object.values(STATS).sort((a, b) => b.k - a.k).slice(0, 8).filter(x => x.k > 0).map(x => ({ name: x.n, k: x.k, kd: +(x.k / Math.max(1, x.d)).toFixed(2), hs: x.k ? Math.round(100 * x.hs / x.k) : 0 })) })); return; }
-  if (p === "/rooms") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify([...rooms.values()].filter(r => r.code === "DAILY").map(r => ({ ...r.info(), skip: MAP_SKIP, preview: "maps/" + r.map + "-preview.jpg", online: [...rooms.values()].reduce((n, x) => n + x.info().humans, 0) })))); return; }
+  if (p === "/rooms") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify([...rooms.values()].filter(r => r.code === "DAILY").map(r => ({ ...r.info(), skip: MAP_SKIP, preview: "maps/" + r.map + "-preview.jpg", online: [...rooms.values()].reduce((n, x) => n + x.info().humans, 0), build: BUILD })))); return; }
   const ok = /^\/(index\.html|preview\.html|game\.js|sim\.js|weapons\.js|models\.js|client\/[\w-]+\.js|vendor\/[\w./-]+|maps\/[\w.-]+|sounds\/[\w.-]+\.mp3|models\/[\w.-]+\.glb)$/.test(p) && !p.includes("..");
   const f = path.join(ROOT, p);
   if (!ok || !f.startsWith(ROOT + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); res.end("not found"); return; }
-  const type = MIME[path.extname(f)] || "application/octet-stream", cache = p.startsWith("/vendor/") || p.startsWith("/maps/") || p.startsWith("/sounds/") || p.startsWith("/models/") ? "public, max-age=86400" : "no-cache";
+  // every file is asked again on every load (HASH above): a day's cache once kept old models under new code (phones saw wrong, huge guns)
+  const type = MIME[path.extname(f)] || "application/octet-stream", st = fs.statSync(f), h = hashOf(f, st);
   // text goes out gzipped (code is several times smaller); built once per file version and kept
   if (/\.(js|html|json|css)$/.test(f) && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
-    const st = fs.statSync(f), key = f + ":" + st.mtimeMs; let z = GZ.get(key);
+    const tag = `"${h}-z"`; if (tagHit(req, tag)) { res.writeHead(304, { etag: tag, "cache-control": "no-cache", "vary": "accept-encoding" }); res.end(); return; }
+    const key = f + ":" + st.mtimeMs; let z = GZ.get(key);
     if (!z) { z = zlib.gzipSync(fs.readFileSync(f), { level: 9 }); GZ.set(key, z); }
-    res.writeHead(200, { "content-type": type, "content-encoding": "gzip", "vary": "accept-encoding", "cache-control": cache }); res.end(z); return;
+    res.writeHead(200, { "content-type": type, "content-encoding": "gzip", "vary": "accept-encoding", "cache-control": "no-cache", etag: tag }); res.end(z); return;
   }
-  // models and maps are replaced under the same name (a new gun, a fixed map), so the browser asks again every load
-  // and gets a 304 while it is unchanged: a day's cache kept old models under new code (phones saw wrong, huge guns)
-  const st = fs.statSync(f), fresh = p.startsWith("/models/") || p.startsWith("/maps/");
-  const tag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
-  if (fresh && req.headers["if-none-match"] === tag) { res.writeHead(304, { etag: tag, "cache-control": "no-cache" }); res.end(); return; }
+  const tag = `"${h}"`; if (tagHit(req, tag)) { res.writeHead(304, { etag: tag, "cache-control": "no-cache" }); res.end(); return; }
   // the size goes with it, so the page can show how far a map download has got
-  res.writeHead(200, { "content-type": type, "cache-control": fresh ? "no-cache" : cache, ...(fresh ? { etag: tag } : {}), "content-length": st.size });
+  res.writeHead(200, { "content-type": type, "cache-control": "no-cache", etag: tag, "content-length": st.size });
   fs.createReadStream(f).pipe(res);
 });
 /* updates go compressed where the browser offers it (all do): the same keys over and over pack several times smaller

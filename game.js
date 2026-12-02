@@ -774,9 +774,15 @@ $("msGo").addEventListener("click", () => {
 });
 /* today's map: its picture behind the menu, its name, the next one and when */
 const span = t => t >= 3600 ? Math.floor(t / 3600) + " h " + Math.floor(t % 3600 / 60) + " min" : Math.max(1, Math.floor(t / 60)) + " min";
+/* a new version went live while this page sat in the menu (2026-12-02, operator: everyone on the fresh game, every time): the
+   page loads it, unless a name is being typed or a room set up (the next look, 15 s on, tries again). In a match the deploy's
+   restart already brings the page back fresh (the rejoin reload), and the server sends every file no-cache */
+let BUILD0 = null;
+const busyMenu = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || !$("msetup").hidden; };
 async function loadToday() {
   let r = null; try { r = (await fetch("rooms", { cache: "no-store" }).then(x => x.json()))[0]; } catch (e) {}
   if (!r) return;
+  if (r.build) { if (!BUILD0) BUILD0 = r.build; else if (r.build !== BUILD0 && !ws && !busyMenu()) { location.reload(); return; } }
   if (r.map) getMap(r.map);
   $("skipmap").hidden = !r.skip; $("mapname").textContent = r.title; if (r.next) { nextName = r.next.map.replace(/, HY-World$/, ""); nextAt = Date.now() + r.next.in * 1000; tickNext(); }
   // today's best on this map, and the last maps with whoever topped them
